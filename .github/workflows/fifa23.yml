@@ -1,4 +1,4 @@
-# Builds an unsigned FIFA 23 iPad app from the owner's own game files with ohxiaoguang/touchline23 (MIT).
+# Builds an unsigned FIFA 23 app for iPhone and iPad from the owner's own game files with ohxiaoguang/touchline23 (MIT).
 # The game files come from GAME_REPO and the app goes to RELEASE_REPO, both private: the app holds game code, for the
 # owner's own use. This repository may be public, so the full build log goes to the private release too.
 # RELEASE_TOKEN needs to read releases in GAME_REPO and write them in RELEASE_REPO.
@@ -64,6 +64,9 @@ jobs:
         run: python3 "$RUNNER_TEMP/tl/dm/ios/tools/compile_check.py"
         env:
           GAME: 01001C8016B4E000
+      - name: BC texture converter, on the CPU and the GPU
+        if: matrix.kind == 'phone'
+        run: bash fifa23/bc/test.sh "$RUNNER_TEMP/bcx"
       - name: Pictures
         if: always()
         timeout-minutes: 15

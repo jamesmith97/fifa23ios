@@ -1,0 +1,281 @@
+diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
+index 1b59363..579720d 100644
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -22,6 +22,8 @@
+ #include "../tex/nvn_fmt_mtl.h"
+ #include "../tex/nvn_deswizzle.h"
+ #include "../tex/nvn_deswizzle_gpu.h"
++#include "../tex/bcx_gpu.h"
++#import <objc/runtime.h>
+ #include "nvn_builtin.h"
+ #include "nvn_dirty.h"
+ #include "nvn_refl.h"
+@@ -364,6 +366,9 @@ void mtl_init(void) {
+     dm_res_report_register(mtl_res_counts);
+     if (!g_nvn_deswz_gpu) MLOG("[RED] GPU deswizzle init failed; swizzled textures fall back to the CPU");
+     MLOG("Metal device %s", g_dev.name.UTF8String);
++    // An iPhone before the A17 Pro has no BC textures: convert them on their way in. DM_NVN_BC=convert does the same on a GPU that has them (to compare)
++    { const char *e = getenv("DM_NVN_BC"); nvn_fmt_nobc = !g_dev.supportsBCTextureCompression || (e && !strcmp(e, "convert")); }
++    if (nvn_fmt_nobc) { if (bcx_init(g_dev)) MDIE("this GPU has no BC textures and their converter did not compile"); MLOG("BC textures are converted on the GPU (ASTC 4x4, EAC, RGB9E5)"); }
+     udc_selftest();
+ }
+ 
+@@ -1314,7 +1319,12 @@ static const pfv_pair g_pfv_srgb[] = {
+     {MTLPixelFormatBC2_RGBA, MTLPixelFormatBC2_RGBA_sRGB},
+     {MTLPixelFormatBC3_RGBA, MTLPixelFormatBC3_RGBA_sRGB},
+     {MTLPixelFormatBC7_RGBAUnorm, MTLPixelFormatBC7_RGBAUnorm_sRGB},
++    {MTLPixelFormatASTC_4x4_LDR, MTLPixelFormatASTC_4x4_sRGB},
+ };
++// The BC format a converted texture stands for (nvn_fmt_nobc), as a bcx_kind; 0 for any other texture
++static char g_bcx_key;
++static id<MTLTexture> bcx_tag(id<MTLTexture> t, int kind) { if (nvn_fmt_nobc && t && kind) objc_setAssociatedObject(t, &g_bcx_key, @(kind), OBJC_ASSOCIATION_RETAIN); return t; }
++static int bcx_of(id<MTLTexture> t) { return nvn_fmt_nobc && t ? [objc_getAssociatedObject(t, &g_bcx_key) intValue] : 0; }
+ static int tex_need_pfv(MTLPixelFormat base, MTLPixelFormat view) {
+     if (base == view) return 0;
+     for (size_t i = 0; i < sizeof g_pfv_srgb / sizeof *g_pfv_srgb; i++)
+@@ -1523,7 +1533,7 @@ static id<MTLTexture> tex_upgrade(const tex_t *t, id<MTLTexture> base, MTLTextur
+     id<MTLBuffer> backing = base.buffer;
+     id<MTLTexture> upgraded = backing ? [backing newTextureWithDescriptor:d offset:base.bufferOffset bytesPerRow:base.bufferBytesPerRow] : [g_dev newTextureWithDescriptor:d];
+     if (!upgraded) { RED_ONCE(45, "texture upgrade failed ser=%llu format %lu → %lu usage %#lx", t->serial, (unsigned long)base.pixelFormat, (unsigned long)view_pf, (unsigned long)d.usage); return base; }
+-    res_add(upgraded);
++    res_add(upgraded); bcx_tag(upgraded, bcx_of(base));
+     id<MTL4ComputeCommandEncoder> b = backing ? nil : blit();   // shared backing already contains the pixels; copying it onto itself would overlap
+     NSUInteger slices = base.textureType == MTLTextureType3D ? 1 : base.arrayLength * (base.textureType == MTLTextureTypeCube || base.textureType == MTLTextureTypeCubeArray ? 6 : 1);
+     for (NSUInteger l = 0; !backing && l < base.mipmapLevelCount; l++) {
+@@ -1592,7 +1602,7 @@ typedef struct {
+     size_t off, row, image;
+     MTLSize size;
+     __unsafe_unretained id<MTLTexture> dst;   // Strongly referenced by g_up_texs until the flush is encoded
+-    NSUInteger slice, level;
++    NSUInteger slice, level; int bc;   // bc: a BC level still to be converted (bcx_kind)
+ } up_blit;
+ static up_blit *g_up_blits; static int g_nup_blits, g_up_blitcap;
+ static NSMutableArray *g_up_texs;   // Target textures in the batch: before the flush, textures may be replaced / released within the same submission
+@@ -1609,6 +1619,7 @@ static int up_lost_take(id tex) {   // This texture's upload was dropped: take i
+     if (!tex) return 0; os_unfair_lock_lock(&g_up_lost_lk); int hit = [g_up_lost containsObject:tex]; if (hit) { [g_up_lost removeObject:tex]; atomic_store(&g_up_lost_n, (int)g_up_lost.allObjects.count); atomic_fetch_add(&g_up_lost_redo, 1); } os_unfair_lock_unlock(&g_up_lost_lk); return hit;
+ }
+ static void up_diag(void);
++static void up_bcx(id<MTL4ComputeCommandEncoder> b);
+ static void up_flush(void) {
+     up_owner_check("up_flush");
+     if (!g_up_cb) return;
+@@ -1617,6 +1628,7 @@ static void up_flush(void) {
+     }
+     id<MTL4ComputeCommandEncoder> b = g_nup_blits ? g_up_ce = [g_up_cb computeCommandEncoder] : nil;
+     if (b) [b barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageAll visibilityOptions:MTL4VisibilityOptionDevice];
++    if (b && nvn_fmt_nobc) up_bcx(b);
+     for (int i = 0; b && i < g_nup_blits; i++) {
+         up_blit *x = &g_up_blits[i];
+         enc_b_copy_buffer_texture(b, x->src, x->off, x->row, x->image, x->size, x->dst, x->slice, x->level, MTLOriginMake(0, 0, 0));
+@@ -1717,23 +1729,41 @@ static id<MTLBuffer> up_alloc(size_t n, size_t *off) {
+ 
+ // Deswizzle parameter blocks: 64 bytes per cell, cut sequentially from a 64 KB shared-storage block; a full block is replaced by a new one, and the old block is released lazily by fence
+ static id<MTLBuffer> g_up_pblock; static size_t g_up_pblock_off;
+-static id<MTLBuffer> up_param_alloc(size_t *off) {
+-    if (!g_up_pblock || g_up_pblock_off + 64 > g_up_pblock.length) {
++static id<MTLBuffer> up_param_alloc2(size_t n, size_t *off) {
++    n = (n + 63) & ~(size_t)63;
++    if (!g_up_pblock || g_up_pblock_off + n > g_up_pblock.length) {
+         if (g_up_pblock) defer_obj_release(g_up_pblock);
+         g_up_pblock = [g_dev newBufferWithLength:64 << 10 options:MTLResourceStorageModeShared];
+         if (!g_up_pblock) MDIE("failed to create the deswizzle parameter block");
+         res_add(g_up_pblock); g_up_pblock_off = 0;
+     }
+-    *off = g_up_pblock_off; g_up_pblock_off += 64;
++    *off = g_up_pblock_off; g_up_pblock_off += n;
+     return g_up_pblock;
+ }
++static id<MTLBuffer> up_param_alloc(size_t *off) { return up_param_alloc2(64, off); }
+ static void up_blit_add(id<MTLBuffer> src, size_t off, size_t row, size_t image, MTLSize size,
+                         id<MTLTexture> dst, NSUInteger slice, NSUInteger level) {
+     if (g_nup_blits == g_up_blitcap) {
+         g_up_blitcap = g_up_blitcap ? g_up_blitcap * 2 : 256;
+         g_up_blits = realloc(g_up_blits, g_up_blitcap * sizeof *g_up_blits);
+     }
+-    g_up_blits[g_nup_blits++] = (up_blit){src, off, row, image, size, dst, slice, level};
++    g_up_blits[g_nup_blits++] = (up_blit){src, off, row, image, size, dst, slice, level, bcx_of(dst)};
++}
++// Converts the batch's BC levels, already deswizzled into staging memory, into staging memory of their own; the copies that follow take them from there
++static size_t g_up_bcx_bytes;   // BC bytes waiting in the open batch
++static void up_bcx(id<MTL4ComputeCommandEncoder> b) {
++    int any = 0; g_up_bcx_bytes = 0;
++    for (int i = 0; i < g_nup_blits; i++) {
++        up_blit *x = &g_up_blits[i]; if (!x->bc) continue;
++        id<MTLComputePipelineState> ps = bcx_pipeline(x->bc); if (!ps) MDIE("BC conversion %d has no pipeline", x->bc);
++        size_t row, img, off, po; bcx_layout(x->bc, x->size.width, x->size.height, &row, &img);
++        id<MTLBuffer> out = up_alloc(img * x->size.depth, &off), pb = up_param_alloc2(BCX_PARAMS, &po);
++        bcx_params((uint8_t *)pb.contents + po, x->src.gpuAddress + x->off, x->row, x->image, out.gpuAddress + off, row, img, x->size.width, x->size.height, x->size.depth);
++        [b setArgumentTable:g_up_ct]; [b setComputePipelineState:ps]; [g_up_ct setAddress:pb.gpuAddress + po atIndex:0];
++        [b dispatchThreadgroups:bcx_groups(x->size.width, x->size.height, x->size.depth) threadsPerThreadgroup:BCX_TG];
++        x->src = out; x->off = off; x->row = row; x->image = img; x->bc = 0; any = 1;
++    }
++    if (any) [b barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageBlit visibilityOptions:MTL4VisibilityOptionDevice];
+ }
+ 
+ static id<MTLTexture> pkg_upload_(const tex_t *t, uint64_t *stamp, id<MTLTexture> reuse);
+@@ -1783,6 +1813,7 @@ static id<MTLTexture> pkg_upload_(const tex_t *t, uint64_t *stamp, id<MTLTexture
+                         ? reuse : [g_dev newTextureWithDescriptor:d];
+     if (!mt) { RED_ONCE(2, "failed to create MTLTexture %ux%u format %#x target %d", t->d.width, t->d.height, t->d.format, t->d.target); return nil; }
+     if (g_allocprof > 0) { static int n; if (n++ < 30 || n % 500 == 0) MLOG("new texture (%s) #%d ser=%llu %ux%ux%u format %#x target %d levels %u storage %p", __func__, n, (unsigned long long)t->serial, t->d.width, t->d.height, t->d.depth, t->d.format, t->d.target, t->d.levels, (void *)t->mem); }
++    bcx_tag(mt, bcx_kind(t->d.format));
+     res_add(mt);   // Both first upload and re-upload register residency here (Metal 4 does not make resources resident automatically; a missed registration = GPU address page fault)
+     int sparse = t->pool && nvn_sparse_pool(t->pool);
+     if (stamp) {   // no stamp: a one-time upload of content the CPU will not change (tex_init_fill), with no write tracking
+@@ -1817,7 +1848,9 @@ static id<MTLTexture> pkg_upload_(const tex_t *t, uint64_t *stamp, id<MTLTexture
+         }
+         if (enc_ok) {
+             [g_up_texs addObject:mt];
+-            if (!g_cb) up_flush();
++            // A converted batch holds its levels twice in staging memory: hand it over in pieces, for a phone's memory
++            if (nvn_fmt_nobc && bcx_kind(t->d.format)) g_up_bcx_bytes += total;
++            if (!g_cb || g_up_bcx_bytes > (size_t)48 << 20) up_flush();
+             return mt;
+         }
+         g_nup_blits = nb0;   // Roll back the copies already recorded for this texture: the already-encoded deswizzle only writes the staging area and is harmless; this texture takes the CPU path below instead
+@@ -2095,7 +2128,7 @@ static id<MTLTexture> tex_mtl_(const tex_t *ct) {
+         if (!d) return nil;
+         mt = [g_dev newTextureWithDescriptor:d];
+         if (!mt) { RED_ONCE(2, "failed to create MTLTexture %ux%u format %#x target %d", t->d.width, t->d.height, t->d.format, t->d.target); return nil; }
+-        res_add(mt); if (!tex_init_fill(t, mt)) tex_zero_fill(mt);   // register residency before filling (the copy destination must be resident too)
++        bcx_tag(mt, bcx_kind(t->d.format)); res_add(mt); if (!tex_init_fill(t, mt)) tex_zero_fill(mt);   // register residency before filling (the copy destination must be resident too)
+     }
+     if (g_allocprof > 0) { static int n; if (n++ < 30 || n % 500 == 0) MLOG("new texture (%s) #%d ser=%llu %ux%ux%u format %#x target %d levels %u storage %p", __func__, n, (unsigned long long)t->serial, t->d.width, t->d.height, t->d.depth, t->d.format, t->d.target, t->d.levels, (void *)t->mem); }
+     if (getenv("DM_NVN_TEXCPU") && t->pool && !(t->pool->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS)) MLOG("non-swizzled texture on a CPU-visible pool ser=%llu %ux%ux%u format %#x target %d levels %u texture flags %#x pool flags %#x storage %p", (unsigned long long)t->serial, t->d.width, t->d.height, t->d.depth, t->d.format, t->d.target, t->d.levels, t->d.flags, t->pool->flags, (void *)t->mem);
+@@ -2518,8 +2551,30 @@ static int shrt_block(MTLPixelFormat f, int *side) {   // bytes per block of a t
+ }
+ static int mtl_fmt_depth(MTLPixelFormat f) { return f == MTLPixelFormatDepth16Unorm || f == MTLPixelFormatDepth32Float || f == MTLPixelFormatDepth32Float_Stencil8 || f == MTLPixelFormatX32_Stencil8 || f == MTLPixelFormatStencil8; }
+ // The shadow's format: the view's, when the base is BC (or a depth format, above) and the view is an uncompressed colour format with one block's bytes per pixel
++static int shrt_block_tex(id<MTLTexture> t, int *side) { int k = bcx_of(t); if (k) { *side = 4; return bcx_bytes(k); } return shrt_block(t.pixelFormat, side); }
++// Copies BC blocks from a buffer into a converted texture on the main command buffer: the conversion, then the copy
++static size_t arena_alloc(size_t n, id<MTLBuffer> *buf);
++static void bcx_copy(int kind, id<MTLBuffer> src, size_t so, size_t srow, size_t simg, MTLSize z, id<MTLTexture> d, NSUInteger sl, NSUInteger lv, MTLOrigin o) {
++    static id<MTL4ArgumentTable> at; static id<MTLBuffer> blk; static size_t blk_off;
++    if (!at) { MTL4ArgumentTableDescriptor *ad = [MTL4ArgumentTableDescriptor new]; ad.maxBufferBindCount = 1; NSError *e = nil; at = rec_table([g_dev newArgumentTableWithDescriptor:ad error:&e]); if (!at) MDIE("BC conversion argument table: %s", e.localizedDescription.UTF8String); }
++    id<MTLComputePipelineState> ps = bcx_pipeline(kind); if (!ps) MDIE("BC conversion %d has no pipeline", kind);
++    size_t row, img; bcx_layout(kind, z.width, z.height, &row, &img); size_t n = (img * z.depth + 255) & ~(size_t)255;
++    if (!blk || blk_off + n > blk.length) {
++        if (blk) defer_obj_release(blk);
++        blk = [g_dev newBufferWithLength:MAX(n, (size_t)4 << 20) options:MTLResourceStorageModePrivate]; if (!blk) MDIE("BC conversion staging of %zu bytes failed", n);
++        res_add(blk); blk_off = 0;
++    }
++    id<MTLBuffer> pb; size_t po = arena_alloc(BCX_PARAMS, &pb);
++    bcx_params((uint8_t *)pb.contents + po, src.gpuAddress + so, srow, simg, blk.gpuAddress + blk_off, row, img, z.width, z.height, z.depth);
++    id<MTL4ComputeCommandEncoder> b = blit();
++    [b setArgumentTable:at]; [at setAddress:pb.gpuAddress + po atIndex:0]; [b setComputePipelineState:ps];
++    [b dispatchThreadgroups:bcx_groups(z.width, z.height, z.depth) threadsPerThreadgroup:BCX_TG];
++    [b barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageBlit visibilityOptions:MTL4VisibilityOptionDevice];
++    enc_b_copy_buffer_texture(b, blk, blk_off, row, img, z, d, sl, lv, o);
++    blk_off += n;
++}
+ static int bcrt_view(id<MTLTexture> base, const view_t *v, int has_v, MTLPixelFormat *pf_out) {
+-    uint32_t pf = 0; uint8_t swz[4]; int bw = 0, bh = 0, side = 0, bb = base ? shrt_block(base.pixelFormat, &side) : 0;
++    uint32_t pf = 0; uint8_t swz[4]; int bw = 0, bh = 0, side = 0, bb = base ? shrt_block_tex(base, &side) : 0;
+     if (!bb || !has_v || !v->set_format || !nvn_fmt_to_mtl(v->format, &pf, swz) || !pf || mtl_fmt_block((MTLPixelFormat)pf) || mtl_fmt_depth((MTLPixelFormat)pf)) return 0;
+     if (nvn_fmt_bpb(v->format, &bw, &bh) != bb || bw != 1 || bh != 1) return 0;
+     *pf_out = (MTLPixelFormat)pf; return 1;
+@@ -2537,14 +2592,16 @@ static void bcrt_flush(void) {
+     for (int i = 0; i < n; i++) { bcrt_t e = g_bcrt[i]; g_bcrt[i] = (bcrt_t){0};
+         NSUInteger row = e.bw * e.bpb, img = row * e.bh;
+         enc_b_copy_texture_buffer(blit(), e.shadow, 0, 0, MTLOriginMake(0, 0, 0), MTLSizeMake(e.bw, e.bh, 1), e.buf, 0, row, img);
+-        enc_b_copy_buffer_texture(blit(), e.buf, 0, row, img, MTLSizeMake(e.w, e.h, 1), e.base, e.slice, e.level, MTLOriginMake(0, 0, e.z));
++        int bk = bcx_of(e.base);
++        if (bk) bcx_copy(bk, e.buf, 0, row, img, MTLSizeMake(e.w, e.h, 1), e.base, e.slice, e.level, MTLOriginMake(0, 0, e.z));
++        else enc_b_copy_buffer_texture(blit(), e.buf, 0, row, img, MTLSizeMake(e.w, e.h, 1), e.base, e.slice, e.level, MTLOriginMake(0, 0, e.z));
+     }
+ }
+ // a holds the BC texture with its level and layer / plane already set; returns 1 when a now holds the shadow
+ static int bcrt_attach(MTLRenderPassAttachmentDescriptor *a, id<MTLTexture> base, const view_t *v, int has_v) {
+     MTLPixelFormat spf; int k = g_nbcrt; if (k >= 8 || !bcrt_view(base, v, has_v, &spf)) return 0;
+     int is3d = base.textureType == MTLTextureType3D, side = 1;
+-    NSUInteger bpb = (NSUInteger)shrt_block(base.pixelFormat, &side);
++    NSUInteger bpb = (NSUInteger)shrt_block_tex(base, &side);
+     NSUInteger lv = a.level, sl = is3d ? 0 : a.slice, z = is3d ? a.depthPlane : 0, w = mip_extent(base.width, lv), h = mip_extent(base.height, lv), bw = (w + side - 1) / side, bh = (h + side - 1) / side;
+     NSUInteger row = bw * bpb, img = row * bh;
+     if (!g_bcrt_sh[k] || g_bcrt_sh[k].pixelFormat != spf || g_bcrt_sh[k].width != bw || g_bcrt_sh[k].height != bh) {
+@@ -2556,7 +2613,8 @@ static int bcrt_attach(MTLRenderPassAttachmentDescriptor *a, id<MTLTexture> base
+         res_add(sh); res_add(buf); g_bcrt_sh[k] = sh; g_bcrt_buf[k] = buf;
+     }
+     id<MTLTexture> sh = g_bcrt_sh[k]; id<MTLBuffer> buf = g_bcrt_buf[k];
+-    enc_b_copy_texture_buffer(blit(), base, sl, lv, MTLOriginMake(0, 0, z), MTLSizeMake(w, h, 1), buf, 0, row, img);
++    if (bcx_of(base)) [blit() fillBuffer:buf range:NSMakeRange(0, img) value:0];   // converted: the BC blocks are gone, so blocks this pass does not draw become black
++    else enc_b_copy_texture_buffer(blit(), base, sl, lv, MTLOriginMake(0, 0, z), MTLSizeMake(w, h, 1), buf, 0, row, img);
+     enc_b_copy_buffer_texture(blit(), buf, 0, row, img, MTLSizeMake(bw, bh, 1), sh, 0, 0, MTLOriginMake(0, 0, 0));
+     g_bcrt[g_nbcrt++] = (bcrt_t){base, sh, buf, lv, sl, z, w, h, bw, bh, bpb};
+     a.texture = sh; a.level = 0; a.slice = 0; a.depthPlane = 0;
+@@ -2567,7 +2625,7 @@ static int bcrt_attach(MTLRenderPassAttachmentDescriptor *a, id<MTLTexture> base
+ static MTLPixelFormat rt_view_fmt(id<MTLTexture> base, const view_t *v, int has_v) {
+     MTLPixelFormat spf;
+     if (bcrt_view(base, v, has_v, &spf)) return spf;
+-    if (base && mtl_fmt_block(base.pixelFormat)) {
++    if (base && (mtl_fmt_block(base.pixelFormat) || bcx_of(base))) {
+         RED_ONCE(78, "render target is a compressed-format texture (Metal format %lu %lux%lu layers %lu, view format change %d → NVN %#x): not attached; draws to this attachment are lost", (unsigned long)base.pixelFormat, (unsigned long)base.width, (unsigned long)base.height,
+                  (unsigned long)base.arrayLength, has_v ? v->set_format : 0, has_v ? v->format : 0);
+         return MTLPixelFormatInvalid;
+@@ -2596,7 +2654,7 @@ static void attach(MTLRenderPassAttachmentDescriptor *a, const tex_t *t, const v
+     id<MTLTexture> base = tex_mtl(t); a.texture = base;
+     if (has_v && v->set_levels) a.level = v->base_level;
+     if (has_v && v->set_layers) { if (t->d.target == 2) a.depthPlane = v->min_layer; else a.slice = v->min_layer; }
+-    if (base && mtl_fmt_block(base.pixelFormat)) { if (!bcrt_attach(a, base, v, has_v)) { rt_view_fmt(base, v, has_v); a.texture = nil; } return; }   // compressed formats: a shadow or nothing (see rt_view_fmt)
++    if (base && (mtl_fmt_block(base.pixelFormat) || bcx_of(base))) { if (!bcrt_attach(a, base, v, has_v)) { rt_view_fmt(base, v, has_v); a.texture = nil; } return; }   // compressed formats: a shadow or nothing (see rt_view_fmt)
+     if (base && mtl_fmt_depth(base.pixelFormat) && bcrt_attach(a, base, v, has_v)) return;   // a depth texture through a colour view: a shadow (see shrt_block)
+     // A view that changes the format is attached as a Metal view of that format (pipeline formats follow the attachment). SMBW's last pass writes the RGBA8 swapchain texture through an RGBA8_SRGB view, so the hardware encodes sRGB on write;
+     // attaching the base texture instead stored the linear values as they were and the whole picture came out dark (every value decoded from sRGB once more, on the Mac and the iPhone). The view lives until this submission completes
+@@ -7406,6 +7464,7 @@ static void copy_t2b(const p_copy_b2t *c) {
+     size_t row = S.copy_stride ? (size_t)S.copy_stride : (size_t)((c->r.width + bw - 1) / bw) * bpb;
+     size_t rows = (c->r.height + bh - 1) / bh, img = S.copy_img_stride ? (size_t)S.copy_img_stride : row * rows;   // per layer: SetCopyImageStride, else tightly packed
+     int is3d = c->tex->d.target == 2, nz = c->r.depth ? c->r.depth : 1;
++    if (bcx_of(t)) { static int once; if (!once++) MLOG("[RED] texture→buffer copy of a converted BC texture (format %#x): its blocks are gone, nothing is copied", c->tex->d.format); return; }
+     void *mb; uint64_t mo;
+     if (!mtl_addr(c->src, img * nz, &mb, &mo)) { RED_ONCE(31, "texture→buffer copy destination is in no memory pool"); return; }
+     sbw_note(c->src, img * nz, SBW_GPU);
+@@ -7442,6 +7501,7 @@ void mtl_read_texels(const tex_t *t, unsigned level, unsigned layer0, const NVNc
+         return;
+     }
+     id<MTLTexture> mt = tex_mtl(t);
++    if (mt && bcx_of(mt)) { static int once; if (!once++) MLOG("[RED] CPU read of a converted BC texture (format %#x): its blocks are gone, zeros are returned", t->d.format); mt = nil; }
+     if (!mt) { memset(dst, 0, img * nz); return; }
+     mtl_finish_gpu();
+     id<MTLBuffer> buf = [g_dev newBufferWithLength:wb * hb * nz options:MTLResourceStorageModeShared];
+@@ -7469,6 +7529,12 @@ static void copy_b2t(const p_copy_b2t *c) {
+     if (is3d && passdump()) { const char *dd = getenv("DM_NVN_CBDUMP"); if (dd) {   // the source bytes of a 3D upload, beside the uniform dumps (F<frame>_c3d_<serial>.bin)
+         char p[1024]; snprintf(p, sizeof p, "%s/F%llu_c3d_%llu.bin", dd, (unsigned long long)atomic_load(&g_cur_frame), (unsigned long long)c->tex->serial);
+         FILE *f = fopen(p, "wb"); if (f) { fwrite((const uint8_t *)((__bridge id<MTLBuffer>)mb).contents + mo, 1, img * nz, f); fclose(f); } } }
++    int bk = bcx_of(t);
++    if (bk) {
++        for (int z = 0; z < (is3d ? 1 : nz); z++)
++            bcx_copy(bk, (__bridge id<MTLBuffer>)mb, mo + z * img, row, img, MTLSizeMake(c->r.width, c->r.height, is3d ? nz : 1), t, is3d ? 0 : layer0 + c->r.zoffset + z, level, MTLOriginMake(c->r.xoffset, c->r.yoffset, is3d ? c->r.zoffset : 0));
++        return;
++    }
+     id<MTL4ComputeCommandEncoder> b = blit();
+     if (is3d)
+         enc_b_copy_buffer_texture(b, (__bridge id<MTLBuffer>)mb, mo, row, img, MTLSizeMake(c->r.width, c->r.height, nz), t, 0, level, MTLOriginMake(c->r.xoffset, c->r.yoffset, c->r.zoffset));
+diff --git a/dm/gfx/tex/nvn_fmt_mtl.c b/dm/gfx/tex/nvn_fmt_mtl.c
+index 59a3bd1..ff0f3af 100644
+--- a/dm/gfx/tex/nvn_fmt_mtl.c
++++ b/dm/gfx/tex/nvn_fmt_mtl.c
+@@ -73,10 +73,14 @@ static const ent T[0x9D] = {
+ // NVN ASTC order: 4x4 5x4 5x5 6x5 6x6 8x5 8x6 8x8 10x5 10x6 10x8 10x10 12x10 12x12; Metal skips one number between 6x6 and 8x5
+ static const uint8_t astc_off[14] = {0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14};
+ 
++int nvn_fmt_nobc;
++// 0x41-0x50 without BC: ASTC 4x4 for BC1-3 and BC7, EAC R11 / RG11 for BC4 / BC5, RGBA16Float and RGB9E5Float for BC6H signed / unsigned
++static const uint16_t nobc[16] = {204, 204, 204, 204, 186, 186, 186, 186, 170, 172, 174, 176, 204, 186, RGBA16Float, RGB9E5Float};
+ int nvn_fmt_to_mtl(int f, uint32_t *mtl, uint8_t swz[4]) {
+     ent e = {0, 0, 0, 0};
+     if (f >= 0x79 && f <= 0x94) { int k = (f - 0x79) % 14; e = (ent){(uint16_t)((f < 0x87 ? ASTC_LDR0 : ASTC_SRGB0) + astc_off[k]), 1, 0, 0}; }
+     else if (f > 0 && f < (int)(sizeof T / sizeof *T)) e = T[f];
++    if (nvn_fmt_nobc && f >= 0x41 && f <= 0x50) e.mtl = nobc[f - 0x41];
+     if (mtl) *mtl = e.kind ? e.mtl : 0;
+     if (swz) { swz[0] = e.rb ? NVN_SWZ_B : NVN_SWZ_R; swz[1] = NVN_SWZ_G; swz[2] = e.rb ? NVN_SWZ_R : NVN_SWZ_B; swz[3] = e.noalpha ? NVN_SWZ_ONE : NVN_SWZ_A; }
+     return e.kind;
+diff --git a/dm/gfx/tex/nvn_fmt_mtl.h b/dm/gfx/tex/nvn_fmt_mtl.h
+index 33e88f2..2d7a4bd 100644
+--- a/dm/gfx/tex/nvn_fmt_mtl.h
++++ b/dm/gfx/tex/nvn_fmt_mtl.h
+@@ -9,4 +9,5 @@ enum { NVN_SWZ_ZERO = 0, NVN_SWZ_ONE = 1, NVN_SWZ_R = 2, NVN_SWZ_G = 3, NVN_SWZ_
+ //          2 = substitute (precision / bit order / read mode differs: upload needs conversion or the shader must read differently; per-format handling is in the table comments in nvn_fmt_mtl.c);
+ //          0 = no Metal counterpart (*mtl is set to 0; handling is in the table comments, mainly expanding 3-component formats to 4 components on upload).
+ // swz gives, for each of the four output components r/g/b/a, which source component to take (MTLTextureSwizzleChannels order); may be NULL.
++extern int nvn_fmt_nobc;   // 1: the GPU has no BC textures; BC formats map to those bcx_gpu.h converts them into
+ int nvn_fmt_to_mtl(int nvn_format, uint32_t *mtl_pixel_format, uint8_t swz[4]);
