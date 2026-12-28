@@ -60,18 +60,6 @@ jobs:
           git clone -q https://github.com/ohxiaoguang/touchline23 "$RUNNER_TEMP/tl"
           git -C "$RUNNER_TEMP/tl" checkout -q "$TL_REV"
           SKIP_SHADER_TOOLS=1 bash fifa23/patch_source.sh "$RUNNER_TEMP/tl"
-      - name: Compile check
-        run: python3 "$RUNNER_TEMP/tl/dm/ios/tools/compile_check.py"
-        env:
-          GAME: 01001C8016B4E000
-      - name: BC texture converter, on the CPU and the GPU
-        if: matrix.kind == 'phone'
-        run: bash fifa23/bc/test.sh "$RUNNER_TEMP/bcx"
-      - name: Game memory in files
-        if: always() && matrix.kind == 'phone'
-        run: |
-          clang -fobjc-arc -O1 fifa23/ram/test.m -framework Foundation -framework Metal -o "$RUNNER_TEMP/ram_test"
-          DM_GUEST_FILE=1 "$RUNNER_TEMP/ram_test"
       - name: Pictures
         if: always()
         timeout-minutes: 15
@@ -83,12 +71,37 @@ jobs:
           gh release view fifa23-preview --repo "$RELEASE_REPO" > /dev/null 2>&1 || gh release create fifa23-preview --repo "$RELEASE_REPO" --prerelease \
             --title "FIFA 23 launcher pictures" --notes "The launcher and touch buttons on simulated devices; each run replaces them." || true
           gh release upload fifa23-preview "$RUNNER_TEMP"/shots/* --repo "$RELEASE_REPO" --clobber
+  # Each kind of job uses a different Mac label: a job that finds no free Mac in 15 minutes is cancelled, and the labels rarely run out together
+  check:
+    needs: inputs
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Source
+        run: |
+          echo "DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer" >> "$GITHUB_ENV"
+          git clone -q https://github.com/ohxiaoguang/touchline23 "$RUNNER_TEMP/tl"
+          git -C "$RUNNER_TEMP/tl" checkout -q "$TL_REV"
+          SKIP_SHADER_TOOLS=1 bash fifa23/patch_source.sh "$RUNNER_TEMP/tl"
+      - name: Compile check
+        run: python3 "$RUNNER_TEMP/tl/dm/ios/tools/compile_check.py"
+        env:
+          GAME: 01001C8016B4E000
+      - name: BC texture converter, on the CPU and the GPU
+        if: always()
+        run: bash fifa23/bc/test.sh "$RUNNER_TEMP/bcx"
+      - name: Game memory in files
+        if: always()
+        run: |
+          clang -fobjc-arc -O1 fifa23/ram/test.m -framework Foundation -framework Metal -o "$RUNNER_TEMP/ram_test"
+          DM_GUEST_FILE=1 "$RUNNER_TEMP/ram_test"
   build:
     needs: inputs
     if: needs.inputs.outputs.token == 'true'
     # GitHub had no free xcode-27 machine twice on 24 December, so this uses macos-26 and its older Metal compiler.
     # The tool steps run even without the game files, so a broken setup shows before the upload.
-    runs-on: macos-26
+    runs-on: xcode-27
     env:
       READY: ${{ needs.inputs.outputs.ready }}
     timeout-minutes: 300
