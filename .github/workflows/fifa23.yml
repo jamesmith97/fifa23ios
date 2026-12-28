@@ -15,7 +15,7 @@ concurrency:
 env:
   TL_REV: 229be41
   GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-  GAME_REPO: jamesmith97/pes2017-build-private
+  GAME_REPO: jamesmith97/fifa23build
   RELEASE_REPO: jamesmith97/fifa23build
 jobs:
   inputs:
