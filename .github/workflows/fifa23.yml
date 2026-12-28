@@ -101,7 +101,12 @@ jobs:
     if: needs.inputs.outputs.token == 'true'
     # GitHub had no free xcode-27 machine twice on 24 December, so this uses macos-26 and its older Metal compiler.
     # The tool steps run even without the game files, so a broken setup shows before the upload.
-    runs-on: xcode-27
+    # xcode-27 has the Metal compiler the shaders were tested with, but its Macs are often all taken; macos-15 makes the same app with Xcode 26
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [xcode-27, macos-15]
+    runs-on: ${{ matrix.mac }}
     env:
       READY: ${{ needs.inputs.outputs.ready }}
     timeout-minutes: 300
@@ -110,7 +115,7 @@ jobs:
       - name: Tools
         run: |
           # Xcode 27.1 has the Metal compiler the shaders were tested with
-          for v in 27.1 27.2; do [ -d "/Applications/Xcode_$v.app" ] && { echo "DEVELOPER_DIR=/Applications/Xcode_$v.app/Contents/Developer" >> "$GITHUB_ENV"; break; }; done
+          for v in 27.1 27.2 26.3; do [ -d "/Applications/Xcode_$v.app" ] && { echo "DEVELOPER_DIR=/Applications/Xcode_$v.app/Contents/Developer" >> "$GITHUB_ENV"; break; }; done
           git clone -q https://github.com/ohxiaoguang/touchline23 "$RUNNER_TEMP/tl"
           git -C "$RUNNER_TEMP/tl" checkout -q "$TL_REV"
           command -v xcodegen > /dev/null || brew install -q xcodegen
@@ -161,5 +166,5 @@ jobs:
           cd "$RUNNER_TEMP"; files=()
           for f in FIFA23.ipa build.log; do [ -f "$f" ] && files+=("$f"); done
           [ ${#files[@]} -gt 0 ] || exit 0
-          gh release create "fifa23-build-$GITHUB_RUN_NUMBER" "${files[@]}" --repo "$RELEASE_REPO" --prerelease \
-            --title "FIFA 23 build $GITHUB_RUN_NUMBER" --notes "For the owner's own use; not for sharing."
+          gh release create "fifa23-build-$GITHUB_RUN_NUMBER-${{ matrix.mac }}" "${files[@]}" --repo "$RELEASE_REPO" --prerelease \
+            --title "FIFA 23 build $GITHUB_RUN_NUMBER (${{ matrix.mac }})" --notes "For the owner's own use; not for sharing."
