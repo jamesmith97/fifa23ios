@@ -1,0 +1,117 @@
+diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
+index 1b59363..74207e9 100644
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -122,12 +122,25 @@ static NSHashTable *g_res_objects;
+ // Residency churn by call site (the power line every 300 frames, mtl_res_stats): each commit with changes is a kernel call whose cost grows with what was added or removed
+ enum { RS_SITES = 16 }; static struct { int line; uint64_t n, bytes; } g_rs_site[RS_SITES]; static uint64_t g_rs_rm, g_rs_commits, g_rs_commit_ns;
+ #define res_add(r) res_add_at((r), __LINE__)
++// Pages of the guest's files (guest_file.h) under a buffer that joins the set are wired with mlock before the commit and given back after it, when the commit holds them for the GPU. Left to the
++// commit, the page-in ran inside the GPU driver and once never came back on an M1 iPad: sound and no picture (found and fixed in nxnative, MIT, Copyright (c) 2026 seedds)
++int dm_guest_file_active(void); int dm_guest_as_contains(uintptr_t a);
++typedef struct { void *p; size_t n; } fwire_t; static fwire_t *g_fwire; static size_t g_nfwire, g_cfwire;
++static void file_wire(id<MTLResource> r) {   // caller holds g_res_mu
++    if (!dm_guest_file_active() || ![r conformsToProtocol:@protocol(MTLBuffer)] || r.storageMode != MTLStorageModeShared) return;
++    id<MTLBuffer> b = (id<MTLBuffer>)r; if (!b.contents || !dm_guest_as_contains((uintptr_t)b.contents)) return;
++    uintptr_t pg = (uintptr_t)getpagesize(), lo = (uintptr_t)b.contents & ~(pg - 1), hi = ((uintptr_t)b.contents + b.length + pg - 1) & ~(pg - 1);
++    if (g_nfwire == g_cfwire) { size_t n = g_cfwire ? 2 * g_cfwire : 64; void *q = realloc(g_fwire, n * sizeof *g_fwire); if (!q) return; g_fwire = q; g_cfwire = n; }
++    if (mlock((void *)lo, hi - lo)) { static int once; if (!once++) MLOG("[RED] residency: guest file pages under a buffer of %.1f MB could not be wired (errno %d)", (hi - lo) / 1048576.0, errno); return; }
++    g_fwire[g_nfwire++] = (fwire_t){(void *)lo, hi - lo};
++}
+ static void res_add_at(id<MTLResource> r, int line) {
+     if (!r) return;
+     pthread_mutex_lock(&g_res_mu);
+     if (!g_res_objects) g_res_objects = [NSHashTable weakObjectsHashTable];
+     if ([g_res_objects containsObject:r]) { pthread_mutex_unlock(&g_res_mu); return; }   // already resident (a shared texture resolved again): marking the set dirty would cost a commit that changes nothing
+     { int k = 0; while (k < RS_SITES - 1 && g_rs_site[k].line && g_rs_site[k].line != line) k++; g_rs_site[k].line = line; g_rs_site[k].n++; g_rs_site[k].bytes += r.allocatedSize; }
++    file_wire(r);
+     [g_res addAllocation:(id<MTLAllocation>)r];
+     [g_res_objects addObject:r];
+     g_res_dirty = 1;
+@@ -159,6 +172,7 @@ static void res_check(id r, const char *what, int reg) {
+ static void res_commit(void) {
+     pthread_mutex_lock(&g_res_mu);
+     if (g_res_dirty) { uint64_t t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW); [g_res commit]; g_res_dirty = 0; g_rs_commits++; g_rs_commit_ns += clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - t0; }
++    while (g_nfwire) { g_nfwire--; munlock(g_fwire[g_nfwire].p, g_fwire[g_nfwire].n); }
+     pthread_mutex_unlock(&g_res_mu);
+ }
+ // Since the last call: residency commits (count, time), additions by source line (count, MB; the four largest by bytes) and removals
+diff --git a/dm/host/hle_svc.c b/dm/host/hle_svc.c
+index 7cc7a72..e26cc6f 100644
+--- a/dm/host/hle_svc.c
++++ b/dm/host/hle_svc.c
+@@ -26,6 +26,7 @@ static uint8_t *g_stack; static size_t g_stack_cap;
+ // The address lies in the guest address block (every guest thread stack is here: the game's own heap or the stack region); the big-stack entry (hle_bigstack.c) uses it to decide whether to switch stacks
+ int dm_guest_as_contains(uintptr_t a) { uintptr_t b = (uintptr_t)g_as; return g_as && a >= b && a - b < RESERVE; }
+ 
++#include "guest_file.h"
+ static void *alias_windows_thread(void *arg);
+ static void mem_init(void) {
+     if (g_as) return;
+@@ -41,6 +42,7 @@ static void mem_init(void) {
+ #endif
+         die("reserve guest AS");
+     }
++    guest_file_init(g_as, RESERVE, DM_GAME_APP_POOL);
+     // Fixed partition (all inside the reserved block): alias 2.875 GB, stack 256 MB, heap the remaining 1.625 GB.
+     // In newer SDKs the AddressRegionManager always takes 0x3fe00000 (~1 GB) at the start of the alias region as its node area (sdk 0x134728) before handing out regions; with a 512 MB alias region the very first AllocateAddressRegion fails (0x1803).
+     // SMBW also defines a 1792000 KB (1.75 GB) VirtualAddressMemory in HeapDef (System/HeapSize): it is subtracted from the memory pool before the heap is opened (SetHeapSize asks for only 0x5be00000),
+@@ -157,6 +159,9 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
+         int rc = 0;
+         if (size > g_heap_cur) rc = mprotect(g_heap + g_heap_cur, size - g_heap_cur, PROT_READ | PROT_WRITE);
+         else if (size < g_heap_cur) rc = mprotect(g_heap + size, g_heap_cur - size, PROT_NONE);
++        if (size < g_heap_cur) guest_file_punch(g_heap + size, g_heap + g_heap_cur);
++        if (!rc && size > g_heap_cur && g_heap_seen > g_heap_cur) guest_file_zero(g_heap + g_heap_cur, (size < g_heap_seen ? size : g_heap_seen) - g_heap_cur);
++        if (size > g_heap_seen) g_heap_seen = size;
+         if (g_flag.svc) LOG("SetHeapSize %#zx -> base %p mprotect=%d errno=%d", size, g_heap, rc, errno);
+         else if (size > g_heap_cur) LOG("[mem] heap %.2f GB (heap region %.2f GB)", size / 1073741824.0, g_heap_cap / 1073741824.0);
+         g_heap_cur = size;
+@@ -259,6 +264,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
+         int rc = 0;
+         if (mhi > mlo) rc = num == 0x2C ? mprotect((void *)mlo, mhi - mlo, PROT_READ | PROT_WRITE)
+                                         : (madvise((void *)mlo, mhi - mlo, MADV_FREE), mprotect((void *)mlo, mhi - mlo, PROT_NONE));
++        if (!rc && mhi > mlo && num == 0x2D) guest_file_punch((uint8_t *)mlo, (uint8_t *)mhi);
+         if (rc) { if (DM_GAME_MEM_MAP_LIMIT && num == 0x2C) pthread_mutex_unlock(&g_phys_mu); die("SVC %#x mprotect %p+%#zx errno=%d", num, a, size, errno); }
+         if (g_flag.svc) LOG("%sPhysicalMemory %p+%#zx", num == 0x2C ? "Map" : "Unmap", a, size);
+         // how deep the alias region is used (one line per 256 MB crossed): for sizing the reservation and alias region (iOS caps a single reservation at 6 GB)
+diff --git a/dm/host/memstat.m b/dm/host/memstat.m
+index b2e4f28..3392f6e 100644
+--- a/dm/host/memstat.m
++++ b/dm/host/memstat.m
+@@ -1,4 +1,4 @@
+-// Memory accounting: when DM_MEMSTAT=<tsv path> is set, one line is logged per second (common to Mac / iOS).
++// Memory accounting: when DM_MEMSTAT=<tsv path> is set, one line is logged per second (common to Mac / iOS). On iOS it is on by default, every 10 s, into Documents/memory.tsv (DM_MEMSTAT=0: off)
+ //   Totals: phys_footprint (task_info TASK_VM_INFO, which the iOS memory limit is based on), os_proc_available_memory (iOS only), Metal currentAllocatedSize
+ //   Breakdown: walk this process's VM regions (vm_region_recurse_64, VM_REGION_SUBMAP_INFO_64), classify by region, and for each class record
+ //         virtual = address space size (reserved-only counts too), resident = pages_resident, charged = dirty pages + compressed/swapped-out pages, deduplicated by VM object (≈ the part that goes into phys_footprint)
+@@ -98,13 +98,16 @@ static void *memstat_thread(void *p) {
+     uint64_t t0 = now_ns();
+     const char *ds = getenv("DM_MEMSTAT_DUMP"); int dump_at = ds ? atoi(ds) : -1;
+     char dp[1100]; snprintf(dp, sizeof dp, "%s.regions", (const char *)p);
+-    for (int sec = 0;; sec++) { sample(f, (now_ns() - t0) / 1e9, dev); if (sec == dump_at) dump_regions(dp); sleep(1); }
++    for (int sec = 0;; sec++) { sample(f, (now_ns() - t0) / 1e9, dev); if (sec == dump_at) dump_regions(dp); sleep(1); if (!getenv("DM_MEMSTAT")) { sleep(9); sec += 9; } }
+     return NULL;
+ }
+ 
+ __attribute__((constructor)) static void memstat_start(void) {
+     const char *p = getenv("DM_MEMSTAT");
+-    if (!p || !*p) return;
++#if TARGET_OS_IPHONE
++    if (!p) p = "memory.tsv";
++#endif
++    if (!p || !*p || !strcmp(p, "0")) return;
+     char *path = strdup(p);
+ #if TARGET_OS_IPHONE
+     if (*p != '/') { size_t n = strlen(getenv("HOME")) + strlen(p) + 16; path = malloc(n); snprintf(path, n, "%s/Documents/%s", getenv("HOME"), p); }   // Relative name → the container's Documents (the container path is not known before launch)
+diff --git a/dm/ios/Sources/main.m b/dm/ios/Sources/main.m
+index c3918f4..4831374 100644
+--- a/dm/ios/Sources/main.m
++++ b/dm/ios/Sources/main.m
+@@ -90,6 +90,7 @@ static int boot_env(void) {
+         setenv("DM_ROMFS", romfs.fileSystemRepresentation, 0);
+     }
+     setenv("DM_SAVE", [doc stringByAppendingPathComponent:@"save"].fileSystemRepresentation, 0);
++    setenv("DM_GUEST_FILE_DIR", NSTemporaryDirectory().fileSystemRepresentation, 0);   // guest_file.h
+     setenv("DM_TEMP", [doc stringByAppendingPathComponent:@"temp"].fileSystemRepresentation, 0);
+     NSString *dm = [res stringByAppendingPathComponent:@"dm"];
+     setenv("DM_NVN_SHMAP", [dm stringByAppendingPathComponent:@"shader_map.tsv"].fileSystemRepresentation, 0);

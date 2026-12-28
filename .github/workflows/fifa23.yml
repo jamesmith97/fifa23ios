@@ -67,6 +67,11 @@ jobs:
       - name: BC texture converter, on the CPU and the GPU
         if: matrix.kind == 'phone'
         run: bash fifa23/bc/test.sh "$RUNNER_TEMP/bcx"
+      - name: Game memory in files
+        if: always() && matrix.kind == 'phone'
+        run: |
+          clang -fobjc-arc -O1 fifa23/ram/test.m -framework Foundation -framework Metal -o "$RUNNER_TEMP/ram_test"
+          DM_GUEST_FILE=1 "$RUNNER_TEMP/ram_test"
       - name: Pictures
         if: always()
         timeout-minutes: 15

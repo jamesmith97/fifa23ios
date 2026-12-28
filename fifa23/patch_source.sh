@@ -11,6 +11,9 @@ git apply "$here/thai-buttons.patch"
 cp "$here"/bc/bcx_gpu.[hm] dm/gfx/tex/
 python3 "$here/bc/embed.py" dm/gfx/tex/bcx_msl.inc "$here"/bc/bcx_tables.h "$here"/bc/bcx_core.h "$here"/bc/bcx_kernel.metal
 git apply "$here/bc/bc-textures.patch"
+# The game's memory in files when it does not fit iOS's limit for the app, and memory readings in Documents/memory.tsv
+cp "$here/ram/guest_file.h" dm/host/
+git apply "$here/ram/guest-files.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
         NSPhotoLibraryAddUsageDescription: "บันทึกรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
 grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml
