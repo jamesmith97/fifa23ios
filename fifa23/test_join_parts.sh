@@ -24,4 +24,19 @@ fresh; cut "$t/xci" game; rm "$t/g/game-3.bcut"
 ! bash "$here/join_parts.sh" "$t/g" > /dev/null || { echo 'a missing ByteCutter piece was accepted'; exit 1; }
 fresh; cut "$t/game" game
 ! bash "$here/join_parts.sh" "$t/g" > /dev/null || { echo 'an unknown file was accepted'; exit 1; }
+note() {   # ByteCutter's newer pieces: each starts with a note
+  cut "$1" "$2"
+  python3 - "$t/g" "$2" <<'PY'
+import glob, hashlib, json, sys
+fs = glob.glob(f'{sys.argv[1]}/{sys.argv[2]}-*.bcut')
+for p in fs:
+    b = open(p, 'rb').read(); j = json.dumps({'partNumber': int(p[:-5].rsplit('-', 1)[1]), 'totalParts': len(fs), 'sha256': hashlib.sha256(b).hexdigest()}).encode()
+    open(p, 'wb').write(len(j).to_bytes(4, 'little') + j + b)
+PY
+}
+fresh; note "$t/nsp" game; bash "$here/join_parts.sh" "$t/g"; cmp "$t/nsp" "$t/g/game-joined.nsp"; [ "$(ls -A "$t/g" | wc -l)" -eq 1 ]
+fresh; note "$t/nsp" game; last=$(ls "$t/g" | sort -t- -k2 -n | tail -1); rm "$t/g/$last"
+! bash "$here/join_parts.sh" "$t/g" > /dev/null || { echo 'a missing last piece was accepted'; exit 1; }
+fresh; note "$t/nsp" game; printf x >> "$t/g/game-2.bcut"
+! bash "$here/join_parts.sh" "$t/g" > /dev/null 2>&1 || { echo 'a damaged piece was accepted'; exit 1; }
 echo 'join_parts: ok'
