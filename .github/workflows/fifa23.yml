@@ -46,7 +46,7 @@ jobs:
   preview:
     needs: inputs
     if: needs.inputs.outputs.token == 'true'
-    runs-on: macos-26   # macos-15-intel also builds this, but its simulators take over 15 minutes
+    runs-on: macos-15   # its Macs come free sooner than those of macos-26
     timeout-minutes: 30
     strategy:
       fail-fast: false
