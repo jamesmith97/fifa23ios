@@ -14,6 +14,8 @@ git apply "$here/bc/bc-textures.patch"
 # The game's memory in files when it does not fit iOS's limit for the app, and memory readings in Documents/memory.tsv
 cp "$here/ram/guest_file.h" dm/host/
 git apply "$here/ram/guest-files.patch"
+# Game files picked where they are (PickedFiles)
+git apply "$here/files/picked-files.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
         NSPhotoLibraryAddUsageDescription: "บันทึกรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
 grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml

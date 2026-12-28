@@ -1,0 +1,103 @@
+diff --git a/dm/apple/ResourceDiscovery.swift b/dm/apple/ResourceDiscovery.swift
+index d91c2b6..801612b 100644
+--- a/dm/apple/ResourceDiscovery.swift
++++ b/dm/apple/ResourceDiscovery.swift
+@@ -183,7 +183,7 @@ public enum ResourceDiscovery {
+         var keyCandidates: [URL] = []
+         var scanned = 0
+ 
+-        for entry in walk(root, notes: &notes) {
++        for entry in walk(root, notes: &notes) + PickedFiles.entries().map({ Entry(url: $0.url, size: $0.size) }) {
+             scanned += 1
+             if isKeysName(entry.url.lastPathComponent) { keyCandidates.append(entry.url) }
+             guard isContainerCandidate(entry.url, size: entry.size) else { continue }
+@@ -615,6 +615,9 @@ public enum ResourceDiscovery {
+         return nil
+     }
+ 
++    /// A file the player picked: a game container (by its own magic) or a key file (by its name).
++    fileprivate static func usable(_ url: URL) -> Bool { isKeysName(url.lastPathComponent) || sniff(url) != nil }
++
+     // MARK: Helpers
+ 
+     /// The same file reached twice (a hard link, or one folder linked inside
+@@ -677,7 +680,7 @@ extension DiscoveryReport {
+         #if os(iOS)
+         guard let selection else { return }
+         let files = [selection.base.url, selection.update?.url, selection.keys.url].compactMap({ $0 }) + selection.dlcs.map(\.url)
+-        for url in files {
++        for url in files where !PickedFiles.holds(url) {   // a picked file stays in its owner's backup settings
+             var target = url
+             let values = try? target.resourceValues(forKeys: [.isExcludedFromBackupKey])
+             if values?.isExcludedFromBackup == true { continue }
+@@ -700,6 +703,7 @@ extension DiscoveryReport {
+ @_cdecl("dm_resource_discovery_boot")
+ public func dmResourceDiscoveryBoot(_ documents: UnsafePointer<CChar>, _ title: UnsafePointer<CChar>,
+                                     _ message: UnsafeMutablePointer<CChar>, _ capacity: Int) -> Int32 {
++    PickedFiles.open()
+     let root = URL(fileURLWithPath: String(cString: documents), isDirectory: true)
+     let titleID = UInt64(String(cString: title), radix: 16) ?? 0
+     let modules = ResourceDiscovery.preparedBuilds()
+@@ -718,3 +722,62 @@ public func dmResourceDiscoveryBoot(_ documents: UnsafePointer<CChar>, _ title:
+     say(report.message)
+     return 1
+ }
++
++// MARK: - Files picked where they are
++
++/// Game files the player picked with the Files picker. They are read in place, never copied: a bookmark keeps the permission between launches, and the scan takes them
++/// together with what lies in Documents.
++public enum PickedFiles {
++    private static let key = "pickedGameFiles", lock = NSLock()
++    private static var urls: [URL] = []   // open for reading until the app ends
++
++    /// Opens the files of earlier launches. One that cannot be reached now (a drive that is not connected) keeps its bookmark.
++    static func open() {
++        #if os(iOS)
++        lock.lock(); defer { lock.unlock() }
++        guard urls.isEmpty else { return }
++        for mark in UserDefaults.standard.array(forKey: key) as? [Data] ?? [] {
++            var stale = false
++            guard let url = try? URL(resolvingBookmarkData: mark, options: [], relativeTo: nil, bookmarkDataIsStale: &stale) else { continue }
++            _ = url.startAccessingSecurityScopedResource()
++            urls.append(url)
++        }
++        #endif
++    }
++
++    /// Adds picked files; returns the names of those that are neither a game file nor keys, or cannot be read.
++    public static func add(_ picked: [URL]) -> [String] {
++        var refused: [String] = []
++        #if os(iOS)
++        lock.lock(); defer { lock.unlock() }
++        var marks = UserDefaults.standard.array(forKey: key) as? [Data] ?? []
++        for url in picked where !urls.contains(url) {
++            let open = url.startAccessingSecurityScopedResource()
++            guard ResourceDiscovery.usable(url), let mark = try? url.bookmarkData() else {
++                if open { url.stopAccessingSecurityScopedResource() }
++                refused.append(url.lastPathComponent); continue
++            }
++            urls.append(url); marks.append(mark)
++        }
++        UserDefaults.standard.set(marks, forKey: key)
++        #endif
++        return refused
++    }
++
++    /// Forgets every picked file; the files themselves are left alone.
++    public static func clear() {
++        lock.lock(); defer { lock.unlock() }
++        urls.forEach { $0.stopAccessingSecurityScopedResource() }
++        urls = []; UserDefaults.standard.removeObject(forKey: key)
++    }
++
++    public static var isEmpty: Bool { lock.lock(); defer { lock.unlock() }; return urls.isEmpty }
++    static func holds(_ url: URL) -> Bool { lock.lock(); defer { lock.unlock() }; return urls.contains(url) }
++    static func entries() -> [(url: URL, size: Int64)] {
++        lock.lock(); let all = urls; lock.unlock()
++        return all.compactMap { url in
++            guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber else { return nil }
++            return (url, size.int64Value)
++        }
++    }
++}

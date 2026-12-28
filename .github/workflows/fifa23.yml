@@ -33,6 +33,8 @@ jobs:
           KEYS: ${{ secrets.FIFA23_PROD_KEYS }}
         run: |
           ready=true
+          # A push only tests; the app itself is built when the workflow is started by hand
+          [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || ready=false
           [ -n "$GH_TOKEN" ] || { echo "::notice::The secret RELEASE_TOKEN is not set"; ready=false; }
           [ -n "$KEYS" ] || { echo "::notice::The secret FIFA23_PROD_KEYS is not set"; ready=false; }
           n=$(gh release view game-files-fifa23 --repo "$GAME_REPO" --json assets --jq '.assets | length' 2>/dev/null) || n=0
@@ -98,9 +100,8 @@ jobs:
           DM_GUEST_FILE=1 "$RUNNER_TEMP/ram_test"
   build:
     needs: inputs
-    if: needs.inputs.outputs.token == 'true'
+    if: needs.inputs.outputs.token == 'true' && needs.inputs.outputs.ready == 'true'
     # GitHub had no free xcode-27 machine twice on 24 December, so this uses macos-26 and its older Metal compiler.
-    # The tool steps run even without the game files, so a broken setup shows before the upload.
     # xcode-27 has the Metal compiler the shaders were tested with, but its Macs are often all taken; macos-15 makes the same app with Xcode 26
     strategy:
       fail-fast: false

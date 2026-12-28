@@ -7,11 +7,12 @@
 // without launcher.json does.
 //
 // Game files: the App's own Documents is the scan root, searched at every depth by the shared module (dm/apple/ResourceDiscovery.swift, the same code the Mac launcher runs). The
-// player drops the files in through the Files app - no picker, no copy - and the launcher shows what was identified and checks it against this App's prepared modules before Play.
+// player picks the files where they are (PickedFiles, no copy) or drops them in through the Files app, and the launcher shows what was identified and checks it against this App's prepared modules before Play.
 import SwiftUI
 import UIKit
 import os
 import Photos
+import UniformTypeIdentifiers
 
 private let defaults = UserDefaults.standard
 
@@ -57,6 +58,18 @@ private final class ResourceScan: ObservableObject {
         }
     }
 
+    @Published var refused = ""   // names of picked files that are not game files
+
+    func pick(_ urls: [URL]) {
+        busy = true
+        DispatchQueue.global(qos: .userInitiated).async {
+            let bad = PickedFiles.add(urls)
+            DispatchQueue.main.async { self.refused = bad.joined(separator: ", "); self.rescan() }
+        }
+    }
+
+    func forget() { PickedFiles.clear(); refused = ""; rescan() }
+
     /// A conflict, or an update this App cannot use: the player decides here.
     func choose(_ combination: ResourceCombination) {
         chosen = combination
@@ -90,7 +103,7 @@ private final class ResourceScan: ObservableObject {
     /// The path as the player sees it in the Files app (Documents is "On My iPhone → <App>").
     func shown(_ file: ResourceFile?) -> String {
         guard let file else { return "Not found" }
-        let relative = file.path.hasPrefix(documents.path) ? String(file.path.dropFirst(documents.path.count)) : file.path
+        let relative = file.path.hasPrefix(documents.path) ? String(file.path.dropFirst(documents.path.count)) : file.url.lastPathComponent
         return file.detail + " · " + (relative.hasPrefix("/") ? String(relative.dropFirst()) : relative)
     }
 }
@@ -259,6 +272,7 @@ private struct LauncherView: View {
     @State private var page = Page(rawValue: ProcessInfo.processInfo.environment["DM_LAUNCHER_PAGE"] ?? "") ?? .play
     @StateObject private var resources = ResourceScan()
     @StateObject private var picture = SupportPicture()
+    @State private var picking = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var ready: Bool { resources.external ? resources.ready : bundledProblem == nil }
@@ -354,7 +368,7 @@ private struct LauncherView: View {
             } label: {
                 HStack(spacing: 12) {
                     if resources.busy { ProgressView().tint(Look.navy) } else if ready { Image(systemName: "play.fill") }
-                    Text(resources.busy ? "กำลังตรวจไฟล์…" : ready ? "เล่นเกม" : "เพิ่มไฟล์เกม")
+                    Text(resources.busy ? "กำลังตรวจไฟล์…" : ready ? "เล่นเกม" : "เลือกไฟล์เกม")
                 }
                 .font(.system(size: phone ? 21 : 26, weight: .semibold)).foregroundStyle(Look.navy)
                 .frame(width: phone ? 260 : 340, height: phone ? 58 : 76)
@@ -381,7 +395,7 @@ private struct LauncherView: View {
     private var status: String {
         let ram = String(format: "แรมที่ใช้ได้ %.1f GB", Double(memory) / 1_073_741_824)
         if resources.busy { return "กำลังตรวจไฟล์เกม" }
-        return ready ? "ไฟล์เกมพร้อม · " + ram : resources.external ? "วางไฟล์เกมก่อนเริ่มเล่น · " + ram : "ไฟล์ในแอปไม่ครบ"
+        return ready ? "ไฟล์เกมพร้อม · " + ram : resources.external ? "เลือกไฟล์เกมก่อนเริ่มเล่น · " + ram : "ไฟล์ในแอปไม่ครบ"
     }
 
     // MARK: tabs
@@ -471,12 +485,21 @@ private struct LauncherView: View {
                 }
             }
             if !choices.isEmpty { choicesBox(phone) }
-            Text("เปิดแอป “ไฟล์” แล้ววางในโฟลเดอร์ \(info("CFBundleDisplayName") as? String ?? "FIFA 23") ของ \(UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone") เครื่องนี้")
-                .font(.subheadline).foregroundStyle(Look.soft)
-            Button { resources.rescan() } label: {
-                Label("ค้นหาไฟล์อีกครั้ง", systemImage: "arrow.clockwise").font(.body.weight(.medium))
-                    .frame(maxWidth: .infinity, minHeight: phone ? 44 : 52).background(Color.white.opacity(0.16), in: .capsule).contentShape(.capsule)
+            Button { picking = true } label: {
+                Label("เลือกไฟล์เกม", systemImage: "folder.badge.plus").font(.body.weight(.semibold)).foregroundStyle(Look.navy)
+                    .frame(maxWidth: .infinity, minHeight: phone ? 46 : 54).background(Look.mint, in: .capsule).contentShape(.capsule)
             }.buttonStyle(.plain).disabled(resources.busy)
+                .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+                    if case .success(let urls) = result, !urls.isEmpty { resources.pick(urls) }
+                }
+            if !resources.refused.isEmpty {
+                Text("ใช้ไม่ได้: \(resources.refused) ต้องเป็นไฟล์ .xci, .nsp หรือ prod.keys ที่ไม่ได้บีบอัด").font(.subheadline).foregroundStyle(Look.pink)
+            }
+            Text("เลือกพร้อมกันได้หลายไฟล์ แอปอ่านจากที่เดิมโดยไม่คัดลอก จึงอย่าย้ายหรือลบไฟล์").font(.subheadline).foregroundStyle(Look.soft)
+            HStack(spacing: 10) {
+                smallButton("ค้นหาอีกครั้ง", "arrow.clockwise") { resources.rescan() }
+                if !PickedFiles.isEmpty { smallButton("ล้างไฟล์ที่เลือก", "xmark") { resources.forget() } }
+            }
             if !resources.busy, let report = resources.report, !resources.ready || !report.notes.isEmpty {
                 DisclosureGroup("รายละเอียดสำหรับแจ้งปัญหา") {
                     VStack(alignment: .leading, spacing: 4) {
@@ -488,6 +511,13 @@ private struct LauncherView: View {
         } else {
             Text(bundledProblem == nil ? "ไฟล์เกมอยู่ในแอปแล้ว" : "ไฟล์ในแอปไม่ครบ ให้ติดตั้งแอปใหม่").foregroundStyle(Look.soft)
         }
+    }
+
+    private func smallButton(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol).font(.body.weight(.medium)).lineLimit(1)
+                .frame(maxWidth: .infinity, minHeight: 44).background(Color.white.opacity(0.16), in: .capsule).contentShape(.capsule)
+        }.buttonStyle(.plain).disabled(resources.busy)
     }
 
     /// Several files fit, or the update is for another build: the player picks.

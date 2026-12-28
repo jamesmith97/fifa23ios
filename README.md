@@ -4,7 +4,7 @@
 ฐานคือ [touchline23](https://github.com/ohxiaoguang/touchline23) (MIT)
 
 - `fifa23/` โค้ดและภาพของเรา ซึ่ง `patch_source.sh` ใส่ลงใน touchline23 ก่อนสร้าง
-- `.github/workflows/fifa23.yml` สร้างแอปเมื่อ push ไฟล์ใน `fifa23/` ที่ branch `main` หรือกดรันเอง แอปไปอยู่ใน release ของ `fifa23build` (ส่วนตัว)
+- `.github/workflows/fifa23.yml` ทดสอบเมื่อ push ไฟล์ใน `fifa23/` ที่ branch `main` และสร้างแอปเมื่อกดรันเอง แอปไปอยู่ใน release ของ `fifa23build` (ส่วนตัว)
 
 ไฟล์เกมอยู่ใน release `game-files-fifa23` ของ `fifa23build`
 
