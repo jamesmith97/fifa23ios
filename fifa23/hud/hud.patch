@@ -2,7 +2,7 @@ diff --git a/dm/games/settings.tsv b/dm/games/settings.tsv
 index 293ba59..5b1cfd5 100644
 --- a/dm/games/settings.tsv
 +++ b/dm/games/settings.tsv
-@@ -17,7 +17,7 @@ DM_PRESENT_UPSCALE	choice	off=Standard,metalfx=MetalFX	off	always	Game	Upscaling
+@@ -17,8 +17,8 @@ DM_PRESENT_UPSCALE	choice	off=Standard,metalfx=MetalFX	off	always	Game	Upscaling
 -DM_RENDER_SCALE	range	0.5:1.0:0.05	1.0	fixups:RENDER_SCALE	Game	Render scale		level=basic
 +DM_RENDER_SCALE	range	0.5:1.0:0.05	0.8	fixups:RENDER_SCALE	Game	Render scale		level=basic
  DM_LANG	choice	languages	build:DM_LANG	languages>1	Game	Game language		level=basic
