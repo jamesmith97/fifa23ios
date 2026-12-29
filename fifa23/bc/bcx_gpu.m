@@ -1,6 +1,7 @@
 #import "bcx_gpu.h"
 #include <stdio.h>
 #include <string.h>
+#include <stdatomic.h>
 static const char k_src[] =
     "#include <metal_stdlib>\nusing namespace metal;\n"
 #include "bcx_msl.inc"
@@ -34,9 +35,12 @@ id<MTLComputePipelineState> bcx_pipeline(int kind) {
         return g_pso[kind];
     }
 }
-void bcx_params(void *out, uint64_t src, size_t srow, size_t simg, uint64_t dst, size_t drow, size_t dimg, size_t w, size_t h, size_t z) {
+static _Atomic uint64_t g_blocks[12];
+void bcx_blocks(uint64_t n[12]) { for (int i = 0; i < 12; i++) n[i] = atomic_load_explicit(&g_blocks[i], memory_order_relaxed); }
+void bcx_params(int kind, void *out, uint64_t src, size_t srow, size_t simg, uint64_t dst, size_t drow, size_t dimg, size_t w, size_t h, size_t z) {
     struct { uint64_t src, dst, srow, simg, drow, dimg; uint32_t bw, bh, bz, w, h, pad; } p = {src, dst, srow, simg, drow, dimg, (uint32_t)((w + 3) / 4), (uint32_t)((h + 3) / 4), (uint32_t)z, (uint32_t)w, (uint32_t)h, 0};
     _Static_assert(sizeof p <= BCX_PARAMS, "BCX_PARAMS");
     memcpy(out, &p, sizeof p);
+    if (kind > 0 && kind < 12) atomic_fetch_add_explicit(&g_blocks[kind], (uint64_t)p.bw * p.bh * z, memory_order_relaxed);
 }
 MTLSize bcx_groups(size_t w, size_t h, size_t z) { return MTLSizeMake(((w + 3) / 4 + 7) / 8, ((h + 3) / 4 + 3) / 4, z); }
