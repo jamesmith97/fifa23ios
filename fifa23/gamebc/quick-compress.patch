@@ -1,0 +1,99 @@
+diff --git a/dm/gfx/nvn/hle_nvn.c b/dm/gfx/nvn/hle_nvn.c
+index c853cce..87f682e 100644
+--- a/dm/gfx/nvn/hle_nvn.c
++++ b/dm/gfx/nvn/hle_nvn.c
+@@ -1343,7 +1343,8 @@ __attribute__((weak)) int dm_low_power_now(void) { return 0; }   // Low Power Mo
+ // Per-frame ring for the long-frame log (GPU time only arrives 8 frames late, so store first and judge later)
+ #define LFN 16
+ void bcx_blocks(uint64_t n[12]);   // tex/bcx_gpu.m
+-typedef struct { uint64_t f; double fr, nv, t_s, make_ms, up_mb, up_ms; unsigned pso, lib, up, rup, bc[12]; } lf_rec;
++uint64_t mtl_gamebc_blocks(void);   // nvn_mtl.m
++typedef struct { uint64_t f; double fr, nv, t_s, make_ms, up_mb, up_ms; unsigned pso, lib, up, rup, bc[12], gbc; } lf_rec;
+ static lf_rec g_lf[LFN];
+ __attribute__((weak)) void dm_longframe_note(const char *what) { LOG("[longframe] %s", what); }   // Default (graphics unit tests); the strong definition in the host's diag.c adds scene context and writes perf.txt
+ extern void mtl_create_ns(uint64_t *lib_ns, uint64_t *pso_ns); extern uint64_t mtl_upload_bytes(void); extern void mtl_pkg_stats(uint64_t *uploads, uint64_t *reuploads);
+@@ -1732,6 +1733,7 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
+             r->make_ms = ((lns - plns) + (pns - ppns)) / 1e6; r->up = (unsigned)(up - pup); r->rup = (unsigned)(rup - prup); r->up_mb = (ub - pub) / 1048576.0; r->up_ms = up_ms;
+             plns = lns; ppns = pns; pup = up; prup = rup; pub = ub;
+             static uint64_t pbc[12]; uint64_t bc[12]; bcx_blocks(bc); for (int i = 0; i < 12; i++) { r->bc[i] = (unsigned)(bc[i] - pbc[i]); pbc[i] = bc[i]; }
++            static uint64_t pgbc; uint64_t gbc = mtl_gamebc_blocks(); r->gbc = (unsigned)(gbc - pgbc); pgbc = gbc;
+         }
+         plib = lib_; ppso = pso_;
+         trow(f, "@t_s", (now_ns() - g_t0_ns) / 1e9);
+@@ -1750,6 +1752,7 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
+                        (unsigned long long)r->f, r->t_s, r->fr, r->nv, g, r->pso, r->lib, r->make_ms, r->up, r->rup, r->up_mb, r->up_ms);
+               static const char *const bn[12] = {0, "BC1", "BC1a", "BC2", "BC3", "BC4", "BC4s", "BC5", "BC5s", "BC7", "BC6s", "BC6"}; size_t bl = strlen(b);
+               for (int i = 1, any = 0; i < 12; i++) if (r->bc[i] && bl < sizeof b - 48) bl += (size_t)snprintf(b + bl, sizeof b - bl, "%s %s %u", any++ ? "," : "; BC blocks converted:", bn[i], r->bc[i]);
++              if (r->gbc && bl < sizeof b - 48) snprintf(b + bl, sizeof b - bl, "; blocks the game compressed: %u", r->gbc);
+               // Visibility: during the time a long frame "comes out late", what stays on screen is the previous frame; if the previous frame was a loading screen (or this frame itself is one), all the player sees is the loading screen staying a bit longer, with no motion interrupted
+               dm_longframe_note(b); } }
+         uint64_t g0, g1; if (frame_rec() && mtl_gpu_span(f - 8, &g0, &g1)) { trow(f - 8, "@gpu_beg_ms", (g0 - g_t0_ns) / 1e6); trow(f - 8, "@gpu_end_ms", (g1 - g_t0_ns) / 1e6); } }
+diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
+index 71402eb..ce050a9 100644
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -7411,6 +7411,19 @@ static id<MTL4ComputeCommandEncoder> dispatch_enc(void) {
+     args_dirty_all();
+     return e;
+ }
++// FIFA 23's own texture compression (compress_bc1.cs, compress_bc3.cs, compress_bc4.cs; one thread a 4x4 block): threads started, for the long-frame log
++static _Atomic uint64_t g_gamebc;
++uint64_t mtl_gamebc_blocks(void) { return atomic_load_explicit(&g_gamebc, memory_order_relaxed); }
++static void gamebc_note(const NvShader *cs, const p_dispatch *dp) {
++    static const char *const keys[3] = {"79c65037b18b63c8", "7f716c67ebe8b7a2", "4516b43d24132cfe"}; static const char *const names[3] = {"BC1", "BC3", "BC4"};
++    for (int i = 0; i < 3; i++) if (!strncmp(cs->key, keys[i], 16)) {
++        if (!dp->ind) atomic_fetch_add_explicit(&g_gamebc, 64ull * dp->x * dp->y * dp->z, memory_order_relaxed);
++        static int n; const p_bind_buf *u = &S.ubo[5][0]; void *mb; uint64_t mo;
++        if (n < 12 && u->addr && u->size >= 64 && mtl_addr(u->addr, 64, &mb, &mo)) { const uint32_t *c = (const uint32_t *)u->addr; n++;   // the CPU's view of the options: a note, nothing depends on it
++            MLOG("the game compresses a texture to %s: %dx%d groups; options %u %u %u %u / %u %u %u %u, blocks %ux%u", names[i], (int)dp->x, (int)dp->y, c[8], c[9], c[10], c[11], c[12], c[13], c[14], c[15], c[0], c[1]); }
++        return;
++    }
++}
+ static void dispatch(const p_dispatch *dp) {
+     zskip_clear();
+     g_wr_epoch++; g_mdx_epoch++;
+@@ -7458,6 +7471,7 @@ static void dispatch(const p_dispatch *dp) {
+     enc_c_pso(ce, ps);
+     g_dispatch_dim[0] = (uint32_t)dp->x; g_dispatch_dim[1] = (uint32_t)dp->y; g_dispatch_dim[2] = (uint32_t)dp->z;   // read back by the driver segment c0 (encode_args_)
+     g_c0_dim_buf = nil;
++    gamebc_note(cs, dp);
+     encode_args(ce, cs, 5, 0);
+     if (dp->ind) {   // The shader reads the group counts from c0 + 0x200: copy the GPU-written ones there first (Metal 4 orders nothing inside an encoder without a barrier)
+         if (g_c0_dim_buf) { [(id<MTL4ComputeCommandEncoder>)ce copyFromBuffer:(__bridge id<MTLBuffer>)ib sourceOffset:io toBuffer:g_c0_dim_buf destinationOffset:g_c0_dim_off size:12];
+diff --git a/dm/gfx/tools/dmsh_build.py b/dm/gfx/tools/dmsh_build.py
+index 678fb7b..41c1da7 100644
+--- a/dm/gfx/tools/dmsh_build.py
++++ b/dm/gfx/tools/dmsh_build.py
+@@ -38,6 +38,24 @@ XC = ['--msl', '--msl-version', '20300', '--msl-argument-buffers', '--msl-textur
+ # and its saturation gives 0, as Metal's precise:: functions (IEEE fmin / fmax) do on every GPU. The M4 Pro's fast ones happen to agree, an A20 Pro's do not: Super Mario Galaxy 2's
+ # GX lighting takes max(0, NaN) from light directions left at zero, and the half of Mario its fill light faces came out white on the iPhone (GitHub issue 72; vk_shaders.py PRECISE)
+ def precise(msl): return re.sub(r'\bfast::(min|max|clamp)\(', r'precise::\1(', msl)
++# FIFA 23 compresses the textures it composes (compress_bc1.cs, compress_bc3.cs) with a compute shader whose last two passes try the neighbours of each end colour,
++# as many steps away as c3[3].z and .w say. One step costs about 250 times the rest of the shader for 0.1 to 0.2 dB, and an A16 spent seconds a frame there in the menus.
++# The two counts read as 0 here, so the passes do not run; everything else is the game's
++QUICK_BC = ('79c65037b18b63c8', '7f716c67ebe8b7a2')
++QUICK_BC_FN = '''
++template <typename T> static inline T dm_no_search(T) { return T(0); }
++template <typename T> static inline vec<T, 4> dm_no_search(vec<T, 4> v) { v.zw = vec<T, 2>(T(0)); return v; }
++'''
++def quick_bc(msl):
++    read = re.compile(r'\(\*spvDescriptorSet0\.cp_c3\)\._m0\[3u?\](?:\.([xyzw]+)\b)?'); done = set()
++    def sub(m):
++        c = m.group(1) or 'xyzw'
++        if c in ('x', 'y', 'xy'): return m.group(0)
++        if c not in ('z', 'w', 'xyzw'): raise ValueError('quick_bc: unexpected read ' + m.group(0))
++        done.update(c); return f'dm_no_search({m.group(0)})'
++    msl = read.sub(sub, msl); head = 'using namespace metal;\n'
++    if not {'z', 'w'} <= done or head not in msl: raise ValueError('quick_bc: the search counts of the compress shader were not found')
++    return msl.replace(head, head + QUICK_BC_FN, 1)
+ CAS =os.environ.get('DMSH_CAS', os.path.join(cache_root, 'cas'))
+ CAS_LOCKS, CAS_LOCKS_GUARD = {}, threading.Lock()
+ PRE_STATS = collections.Counter()
+@@ -824,6 +842,7 @@ def finish(key, w, j, c1):
+             if r.returncode: return 'MSL failed', r.stderr.strip()[:160], None
+             src = open(msl).read()
+     src = precise(src)   # min / max / clamp with Maxwell's NaN results (see precise)
++    if key in QUICK_BC: src = quick_bc(src); print(f'{key}: texture compression without the end colour search', flush=True)
+     try: src, bindless_pool = dmsh_bindless.apply(src)
+     except ValueError as e: return 'bindless lowering failed', str(e), None
+     open(msl, 'w').write(src)
