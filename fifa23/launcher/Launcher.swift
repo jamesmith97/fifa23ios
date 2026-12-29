@@ -228,6 +228,7 @@ private struct ThaiSettingRow: View {
                 .accessibilityLabel("\(name) \(title(option))").accessibilityAddTraits(on ? .isSelected : [])
             }
         }
+        .fixedSize()   // a row that offers less room would squeeze the wider words against the edge
         .padding(2).background(Color.white.opacity(0.12), in: .capsule)
     }
 }
