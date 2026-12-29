@@ -165,7 +165,9 @@ jobs:
         run: |
           rm -f "$RUNNER_TEMP/prod.keys"
           cd "$RUNNER_TEMP"; files=()
-          for f in FIFA23.ipa build.log; do [ -f "$f" ] && files+=("$f"); done
+          ipa="FIFA23-$GITHUB_RUN_NUMBER.ipa"   # the build number in the name tells the downloads apart
+          [ ! -f FIFA23.ipa ] || mv FIFA23.ipa "$ipa"
+          for f in "$ipa" build.log; do [ -f "$f" ] && files+=("$f"); done
           [ ${#files[@]} -gt 0 ] || exit 0
           gh release create "fifa23-build-$GITHUB_RUN_NUMBER-${{ matrix.mac }}" "${files[@]}" --repo "$RELEASE_REPO" --prerelease \
             --title "FIFA 23 build $GITHUB_RUN_NUMBER (${{ matrix.mac }})" --notes "For the owner's own use; not for sharing."
