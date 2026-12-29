@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <GameController/GameController.h>
 #include "front.h"
+#include "pes_hud.h"
 bool dm_show_launcher(void *view_controller, void (*done)(void));
 UIView *dm_gamepad_view(CGRect frame);
 static uint64_t g_buttons; static int32_t g_lx;
@@ -76,6 +77,8 @@ static void testEditor(UIView *pad) {
         [NSUserDefaults.standardUserDefaults removeObjectForKey:@"DmPadPlaces"];
         self.view.backgroundColor = [UIColor colorWithRed:0.18 green:0.45 blue:0.22 alpha:1];
         UIView *pad = dm_gamepad_view(self.view.bounds); [self.view addSubview:pad];
+        PesHud *hud = [[PesHud alloc] initWithFrame:pes_hud_frame(self.view.bounds, self.view.safeAreaInsets)]; [self.view addSubview:hud];
+        double start = CACurrentMediaTime(); [hud startCounting:^{ return (uint64_t)((CACurrentMediaTime() - start) * 60); }];
         NSLog(@"controllers: %lu, view: %@", (unsigned long)GCController.controllers.count, NSStringFromCGRect(pad.bounds));
         // The simulator may report a controller, which hides the touch buttons
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{

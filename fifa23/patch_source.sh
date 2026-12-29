@@ -16,6 +16,9 @@ cp "$here/ram/guest_file.h" dm/host/
 git apply "$here/ram/guest-files.patch"
 # Game files picked where they are (PickedFiles)
 git apply "$here/files/picked-files.patch"
+# The performance HUD of the PES 2018 app in place of the frame-rate counter
+cp "$here/hud/pes_hud.h" dm/ios/Sources/
+git apply "$here/hud/hud.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
         NSPhotoLibraryAddUsageDescription: "บันทึกรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
 grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml

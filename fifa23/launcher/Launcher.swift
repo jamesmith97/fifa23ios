@@ -145,9 +145,9 @@ private let padLabels = Setting(env: "DM_PAD_LABELS", kind: "toggle", label: "Th
 private let settingNames: [String: String] = [
     "DM_FPS_TARGET": "อัตราเฟรม", "DM_RENDER_SCALE": "ความละเอียดภาพ", "DM_OPMODE": "โหมดเครื่อง",
     "DM_PRESENT_UPSCALE": "เพิ่มความคมภาพ", "DM_LANG": "ภาษาในเกม", "DM_PICTURE_FIT": "ขนาดภาพ",
-    "DM_SHOW_FPS": "แสดงตัวเลขเฟรมเรต", "DM_TOUCH_HAPTICS": "สั่นเมื่อแตะปุ่ม", "DM_RUMBLE": "สั่นตามเกม",
+    "DM_HUD": "แสดง HUD ขณะเล่น", "DM_TOUCH_HAPTICS": "สั่นเมื่อแตะปุ่ม", "DM_RUMBLE": "สั่นตามเกม",
     "DM_RUMBLE_GAIN": "ความแรงการสั่น", "DM_FPS_HOLD": "คุมจังหวะภาพเมื่อเฟรมมาช้า",
-    "DM_METAL_HUD": "แสดงข้อมูลประสิทธิภาพ", "DM_TOUCH_INPUT": "ให้เกมรับการแตะหน้าจอ",
+    "DM_METAL_HUD": "แสดงข้อมูลละเอียดของ Apple", "DM_TOUCH_INPUT": "ให้เกมรับการแตะหน้าจอ",
     "DM_TOUCH_CONTROLS": "แสดงปุ่มบนจอ", "DM_RIGHT_STICK_VISIBLE": "แสดงสติ๊กขวาในโหมด 3D",
     "DM_PAD_LABELS": "คำแปลไทยบนปุ่ม",
 ]
