@@ -23,7 +23,7 @@ P
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-path); target=$(uname -m)-apple-ios26.0-simulator; obj=$(mktemp -d)
 inc=$(find "$src/dm" -name game_profile.h -exec dirname {} \; | head -1)
 for f in "$src/dm/ios/Sources/DmGamepad.m" "$here/main.m"; do
-  xcrun clang -target $target -isysroot "$sdk" -fobjc-arc -w -I"$src/dm/host" -I"$inc" -I"$src/dm/ios/Sources" -c "$f" -o "$obj/$(basename "$f" .m).o"
+  xcrun clang -target $target -isysroot "$sdk" -fobjc-arc -w -I"$src/dm/host" -I"$inc" -I"$src/dm/ios/Sources" -I"$src/dm/gfx/nvn" -c "$f" -o "$obj/$(basename "$f" .m).o"
 done
 xcrun swiftc -target $target -sdk "$sdk" -swift-version 5 -parse-as-library -suppress-warnings -o "$app/Preview" \
   "$src"/dm/apple/{AboutTouchline,LauncherSettings,ResourceDiscovery}.swift "$src/gui/Sources/PackagingModel/Localization.swift" \
@@ -58,6 +58,7 @@ print(next(t["identifier"] for n in names for t in reversed(types) if t["name"].
   shot "$dev" $kind-donate SIMCTL_CHILD_DM_LAUNCHER_PAGE=donate
   shot "$dev" $kind-about SIMCTL_CHILD_DM_LAUNCHER_PAGE=about
   shot "$dev" $kind-buttons SIMCTL_CHILD_PREVIEW_PAD=1
+  shot "$dev" $kind-gear SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_GEAR=1
   shot "$dev" $kind-moved SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_EDIT=1
   shot "$dev" $kind-edit SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_EDIT=1 SIMCTL_CHILD_PREVIEW_STAY=1
   xcrun simctl shutdown "$dev"

@@ -9,6 +9,7 @@
 // Game files: the App's own Documents is the scan root, searched at every depth by the shared module (dm/apple/ResourceDiscovery.swift, the same code the Mac launcher runs). The
 // player picks the files where they are (PickedFiles, no copy) or drops them in through the Files app, and the launcher shows what was identified and checks it against this App's prepared modules before Play.
 import SwiftUI
+import Combine
 import UIKit
 import os
 import Photos
@@ -174,6 +175,7 @@ private enum Look {
     static let pink = Color(red: 1, green: 0.76, blue: 0.925)
     static let glass = Color(red: 0.047, green: 0.043, blue: 0.275).opacity(0.80)
     static let row = Color.white.opacity(0.08)
+    static let restart = Color(red: 1, green: 0.66, blue: 0.25)
     static let line = Color.white.opacity(0.13)
 }
 
@@ -192,16 +194,35 @@ private let settingNames: [String: String] = [
     "DM_METAL_HUD": "แสดงข้อมูลละเอียดของ Apple", "DM_TOUCH_INPUT": "ให้เกมรับการแตะหน้าจอ",
     "DM_TOUCH_CONTROLS": "แสดงปุ่มบนจอ", "DM_RIGHT_STICK_VISIBLE": "แสดงสติ๊กขวาในโหมด 3D",
     "DM_PAD_LABELS": "คำแปลไทยบนปุ่ม",
+    "DM_PIC_LOOK": "โทนภาพ", "DM_PIC_BRIGHT": "ความสว่าง", "DM_PIC_CONTRAST": "คอนทราสต์", "DM_PIC_COLOUR": "ความสดของสี",
+    "DM_PIC_WARM": "โทนเย็น/อุ่น", "DM_PIC_SHARP": "ความคม", "DM_ANISO": "ความชัดพื้นสนามไกล ๆ", "DM_GEAR": "ปุ่มฟันเฟืองขณะเล่น",
 ]
 private let optionNames: [String: String] = [
     "Game default": "ตามเกม", "30 fps": "30", "60 fps": "60", "Docked": "ต่อทีวี", "Handheld": "พกพา",
-    "Standard": "ปกติ", "Fit": "พอดีจอ", "Fill": "เต็มจอ",
+    "Standard": "ปกติ", "Fit": "พอดีจอ", "Fill": "เต็มจอ", "Stretch": "ยืดเต็มจอ",
+    "Natural": "ธรรมชาติ", "Vivid": "สดใส", "Extra vivid": "สดจัด", "Custom": "กำหนดเอง",
 ]
-private let groupNames = ["Game": "ภาพและเกม", "Controls": "การควบคุม", "Performance": "ประสิทธิภาพ"]
+/// Read once, when the game starts. The rest change in the running game (front_ios.m dm_setting_live).
+private let restartSettings: Set<String> = ["DM_FPS_TARGET", "DM_RENDER_SCALE", "DM_OPMODE", "DM_LANG", "DM_ANISO", "DM_FPS_HOLD", "DM_METAL_HUD", "DM_PAD_LABELS"]
+private let restartText = "↻ มีผลเมื่อเปิดเกมใหม่"
+private let groupNames = ["Picture": "ปรับภาพ", "Game": "เกม", "Controls": "การควบคุม", "Performance": "ประสิทธิภาพ"]
 
 private enum Page: String { case play, files, mods, set, donate, about }
 
 // MARK: - Settings
+
+private struct SettingGroup: Identifiable { let id: String; var rows: [Setting] }
+private extension LauncherModel {
+    /// The rows as they are drawn: what changes the picture first, then the project's own headings.
+    var groups: [SettingGroup] {
+        var out = ["Picture", "Game", "Controls", "Performance"].map { SettingGroup(id: $0, rows: []) }
+        for s in settings where shown(s) {
+            let picture = s.env.hasPrefix("DM_PIC") || ["DM_PRESENT_UPSCALE", "DM_ANISO"].contains(s.env)
+            out[picture ? 0 : out.firstIndex { $0.id == (s.section ?? "Controls") } ?? 1].rows.append(s)
+        }
+        return out.filter { !$0.rows.isEmpty }
+    }
+}
 
 private struct ThaiSettingRow: View {
     let s: Setting
@@ -213,6 +234,7 @@ private struct ThaiSettingRow: View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(settingNames[s.env] ?? s.label)
+                if restartSettings.contains(s.env) { Text(restartText).font(.caption).foregroundStyle(Look.restart) }
                 if locked { Text("กำหนดไว้ในไฟล์ env.txt").font(.caption).foregroundStyle(Look.dim) }
             }
             Spacer(minLength: 8)
@@ -499,19 +521,11 @@ private struct LauncherView: View {
     }
     private var line: some View { Look.line.frame(height: 1) }
 
-    private struct Group: Identifiable { let id: String; var rows: [Setting] }
-    private var groups: [Group] {
-        var out = ["Game", "Controls", "Performance"].map { Group(id: $0, rows: []) }
-        for s in m.settings where m.shown(s) {
-            let i = out.firstIndex { $0.id == (s.section ?? "Controls") } ?? 0
-            out[i].rows.append(s)
-        }
-        return out.filter { !$0.rows.isEmpty }
-    }
 
     @ViewBuilder private func settings(_ phone: Bool) -> some View {
         if !phone { heading("ตั้งค่า", phone) }   // on a phone the lit tab right above names the page
-        ForEach(groups) { group in
+        Text("ตั้งก่อนกดเล่น มีผลทุกข้อ ข้อที่มีป้าย ↻ ถ้าเปลี่ยนระหว่างเล่นต้องเปิดเกมใหม่").font(.footnote).foregroundStyle(Look.restart)
+        ForEach(m.groups) { group in
             Text(groupNames[group.id] ?? group.id).font(.subheadline.weight(.medium)).foregroundStyle(Look.dim)
             box(phone) {
                 ForEach(Array(group.rows.enumerated()), id: \.element.id) { i, s in
@@ -727,14 +741,133 @@ extension ResourceRole: CaseIterable {
     var label: String { self == .base ? "ตัวเกม" : self == .update ? "อัปเดต 1.0.3" : "คีย์ของเครื่อง" }
 }
 
+/// This app's settings, from dm/launcher.json; nil when it has none.
+private func settingsHere() -> [Setting]? {
+    guard let url = Bundle.main.resourceURL?.appendingPathComponent("dm/launcher.json"), let data = try? Data(contentsOf: url) else { return nil }
+    guard let file = try? JSONDecoder().decode(SettingsFile.self, from: data), !file.settings.isEmpty else { fputs("[RED] launcher: dm/launcher.json cannot be read; starting the game\n", stderr); return nil }
+    return file.settings.map(Thai.offer) + [padLabels]
+}
+
+// MARK: - The gear in the game
+
+@_silgen_name("dm_setting_live") private func settingLive(_ env: UnsafePointer<CChar>, _ value: UnsafePointer<CChar>)
+
+/// The settings page's rows beside the running game. What changes there is saved as on the page, and handed to the game at once where it can take it.
+private struct GamePanel: View {
+    @ObservedObject var m: LauncherModel
+    let close: () -> Void
+    @GestureState private var comparing = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Text("ตั้งค่า").font(.title3.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                Spacer()
+                pill("ค้างดูภาพเดิม").opacity(comparing ? 0.5 : 1)
+                    .gesture(DragGesture(minimumDistance: 0).updating($comparing) { _, on, _ in on = true })
+                Button { resetPicture() } label: { pill("รีเซ็ตภาพ") }.buttonStyle(.plain)
+                Button(action: close) { Image(systemName: "xmark").font(.body.weight(.semibold)).frame(width: 40, height: 40).contentShape(.rect) }
+                    .buttonStyle(.plain).accessibilityLabel("ปิดหน้าตั้งค่า")
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("ทุกข้อมีผลทันที ยกเว้นข้อที่มีป้าย ↻ ต้องปิดเกมแล้วเปิดใหม่").font(.footnote).foregroundStyle(Look.restart)
+                    ForEach(m.groups) { group in
+                        Text(groupNames[group.id] ?? group.id).font(.subheadline.weight(.medium)).foregroundStyle(Look.dim)
+                        VStack(spacing: 0) {
+                            ForEach(Array(group.rows.enumerated()), id: \.element.id) { i, s in
+                                if i > 0 { Look.line.frame(height: 1) }
+                                ThaiSettingRow(s: s, m: m)
+                            }
+                        }
+                        .padding(.horizontal, 14).background(Look.row, in: .rect(cornerRadius: 18))
+                    }
+                }
+            }
+            .scrollIndicators(.visible)
+        }
+        .padding(.leading, 16).padding(.trailing, 12).padding(.vertical, 8)
+        .foregroundStyle(Look.text)
+        .background(Color(red: 0.047, green: 0.043, blue: 0.275).opacity(0.88), in: .rect(cornerRadius: 24))
+        .environment(\.colorScheme, .dark)
+        .onChange(of: comparing) { _, on in settingLive("DM_PIC_OFF", on ? "1" : "0") }
+        .onDisappear { settingLive("DM_PIC_OFF", "0") }
+    }
+
+    private func pill(_ text: String) -> some View {
+        Text(text).font(.footnote.weight(.medium)).lineLimit(1).fixedSize().padding(.horizontal, 12).frame(minHeight: 34).background(Color.white.opacity(0.16), in: .capsule).contentShape(.capsule)
+    }
+
+    /// The colours and the sharpness as the game makes them; the picture's place on the screen stays.
+    private func resetPicture() { for s in m.settings where s.env.hasPrefix("DM_PIC_") { m.set(s, s.def) } }
+}
+
+/// Lies over the pad: only the gear and the open panel take touches, so the game can be played beside them.
+private final class GearView: UIView {
+    private let gear = UIButton(type: .custom)
+    private let model: LauncherModel
+    private weak var parent: UIViewController?
+    private var panel: UIHostingController<GamePanel>?
+    private var sent: [String: String]
+    private var watch: AnyCancellable?
+
+    init(_ settings: [Setting], in parent: UIViewController) {
+        model = LauncherModel(settings); sent = model.values; self.parent = parent
+        super.init(frame: parent.view.bounds)
+        autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        gear.setImage(UIImage(systemName: "gearshape.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)), for: .normal)
+        gear.tintColor = .white; gear.backgroundColor = UIColor(white: 0, alpha: 0.35); gear.alpha = 0.7; gear.accessibilityLabel = "ตั้งค่า"
+        gear.addTarget(self, action: #selector(toggle), for: .touchUpInside)
+        addSubview(gear)
+        watch = model.$values.sink { [weak self] values in self?.send(values) }
+    }
+    required init?(coder: NSCoder) { nil }
+
+    private func send(_ values: [String: String]) {
+        for (env, value) in values where sent[env] != value {
+            sent[env] = value
+            if !restartSettings.contains(env) { settingLive(env, value) }
+        }
+    }
+
+    @objc private func toggle() {
+        if let panel { panel.willMove(toParent: nil); panel.view.removeFromSuperview(); panel.removeFromParent(); self.panel = nil; return }
+        guard let parent else { return }
+        let host = UIHostingController(rootView: GamePanel(m: model) { [weak self] in self?.toggle() })
+        host.view.backgroundColor = .clear; host.safeAreaRegions = []
+        parent.addChild(host); addSubview(host.view); host.didMove(toParent: parent)
+        panel = host; setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let safe = bounds.inset(by: superview?.safeAreaInsets ?? .zero), u = min(bounds.height / 430, 1.3), r = 15 * u   // DmGamepad.m's unit and top row: right of the pencil
+        gear.frame = CGRect(x: safe.midX + 138 * u - r, y: safe.minY + 22 * u - r, width: 2 * r, height: 2 * r); gear.layer.cornerRadius = r
+        let height = min(safe.height - 16, 620)
+        panel?.view.frame = CGRect(x: safe.minX + 4, y: safe.minY + (safe.height - height) / 2, width: min(460, safe.width * 0.56), height: height)
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        if let view = panel?.view, view.frame.contains(point) { return super.hitTest(point, with: event) ?? view }
+        return gear.frame.insetBy(dx: -6, dy: -6).contains(point) ? gear : nil
+    }
+}
+
+/// The gear and what is behind it, for front_ios.m to put over the game; nil without a launcher. Its own switch is left to the page before the game.
+@_cdecl("dm_game_settings")
+public func dmGameSettings(_ viewController: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
+    guard ProcessInfo.processInfo.environment["DM_LAUNCHER"] != "0", let settings = settingsHere() else { return nil }
+    let view = GearView(settings.filter { $0.env != "DM_GEAR" }, in: Unmanaged<UIViewController>.fromOpaque(viewController).takeUnretainedValue())
+    return Unmanaged.passRetained(view).autorelease().toOpaque()
+}
+
 // Shows the launcher over the root view controller and calls done once the settings are in the environment; false (done is not called) when there is no launcher
 @_cdecl("dm_show_launcher")
 public func dmShowLauncher(_ viewController: UnsafeMutableRawPointer, _ done: @convention(c) () -> Void) -> Bool {
     if ProcessInfo.processInfo.environment["DM_LAUNCHER"] == "0" { fputs("launcher: off (DM_LAUNCHER=0)\n", stderr); return false }
-    guard let url = Bundle.main.resourceURL?.appendingPathComponent("dm/launcher.json"), let data = try? Data(contentsOf: url) else { return false }
-    guard let file = try? JSONDecoder().decode(SettingsFile.self, from: data), !file.settings.isEmpty else { fputs("[RED] launcher: dm/launcher.json cannot be read; starting the game\n", stderr); return false }
+    guard let settings = settingsHere() else { return false }
     let parent = Unmanaged<UIViewController>.fromOpaque(viewController).takeUnretainedValue()
-    let model = LauncherModel(file.settings.map(Thai.offer) + [padLabels])
+    let model = LauncherModel(settings)
     var host: UIViewController?
     let view = LauncherView(m: model) {
         guard let h = host else { return }
@@ -747,6 +880,6 @@ public func dmShowLauncher(_ viewController: UnsafeMutableRawPointer, _ done: @c
     h.modalPresentationStyle = .fullScreen
     host = h
     parent.present(h, animated: false)
-    fputs("launcher: \(file.settings.count) settings shown\n", stderr)
+    fputs("launcher: \(settings.count) settings shown\n", stderr)
     return true
 }

@@ -1,0 +1,314 @@
+diff --git a/dm/games/settings.tsv b/dm/games/settings.tsv
+index b950743..34464f6 100644
+--- a/dm/games/settings.tsv
++++ b/dm/games/settings.tsv
+@@ -16,7 +16,15 @@ DM_OPMODE	choice	1=Docked,0=Handheld	DM_GAME_OPMODE	always	Game	Console mode		le
+ DM_PRESENT_UPSCALE	choice	off=Standard,metalfx=MetalFX	off	always	Game	Upscaling	Uses more GPU time and can increase heat.
+ DM_LANG	choice	languages	build:DM_LANG	languages>1	Game	Game language		level=basic
+ DM_FULLSCREEN	choice	0=Window,1=Fullscreen	0	platform:mac	Game	Display mode		level=basic
+-DM_PICTURE_FIT	choice	fit=Fit,fill=Fill	fit	platform:ios	Game	Picture	Fill crops the game's 16:9 picture to cover the screen.
++DM_PICTURE_FIT	choice	fit=Fit,fill=Fill,stretch=Stretch	fit	platform:ios	Game	Picture	Fill crops the game's 16:9 picture to cover the screen.
++DM_PIC_LOOK	choice	natural=Natural,vivid=Vivid,extra=Extra vivid,custom=Custom	natural	platform:ios	Game	Colours
++DM_PIC_BRIGHT	range	0.5:1.5:0.05	1.0	platform:ios	Game	Brightness		needs=DM_PIC_LOOK=custom
++DM_PIC_CONTRAST	range	0.5:1.5:0.05	1.0	platform:ios	Game	Contrast		needs=DM_PIC_LOOK=custom
++DM_PIC_COLOUR	range	0:2:0.05	1.0	platform:ios	Game	Colour		needs=DM_PIC_LOOK=custom
++DM_PIC_WARM	range	-1:1:0.05	0	platform:ios	Game	Warmth		needs=DM_PIC_LOOK=custom
++DM_PIC_SHARP	range	0:1:0.05	0	platform:ios	Game	Sharpness
++DM_ANISO	choice	0=Game default,8=8x,16=16x	0	platform:ios	Game	Texture filtering	Keeps surfaces seen at a slant, like the pitch, clear far away. Uses more GPU time.
++DM_GEAR	toggle	-	1	platform:ios	Game	Settings button in game
+ DM_HUD	toggle	-	1	platform:ios	Game	Performance HUD
+ DM_TOUCH_HAPTICS	toggle	-	1	platform:ios	Controls	Touch feedback
+ DM_RUMBLE	toggle	-	1	always	Controls	Game rumble		level=basic
+diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
+index 5dfe6dc..070a89c 100644
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -28,6 +28,8 @@
+ #include "nvn_dirty.h"
+ #include "nvn_refl.h"
+ #include "nvn_cover.h"
++#define PIC_STATE
++#include "pes_picture.h"
+ #include "nvn_primitive.h"
+ #include "dmsh_chain.h"   // DMSH_CHAIN: the translation chain version of the B shader library expected by this source tree, one for every game (beside this file, tools/dmsh_chain.py --header)
+ #include "game_profile.h"   // game profile constants (profile id, the profile's switches)
+@@ -370,7 +372,7 @@ void mtl_init(void) {
+     g_present_args = [g_dev newArgumentTableWithDescriptor:pad error:&ate];
+     if (!g_present_args) MDIE("failed to create the present argument table: %s", ate.localizedDescription.UTF8String);
+     for (int i = 0; i < 3; i++) {
+-        g_present_uv[i] = [g_dev newBufferWithLength:sizeof(float) * 8 options:MTLResourceStorageModeShared];
++        g_present_uv[i] = [g_dev newBufferWithLength:sizeof(float) * 16 options:MTLResourceStorageModeShared];
+         if (!g_present_uv[i]) MDIE("failed to create present UV buffer[%d]", i);
+         res_add(g_present_uv[i]);
+     }
+@@ -3717,6 +3719,9 @@ static id<MTLSamplerState> samp_by_id(int sid) {   // Caller holds g_rmu
+     d.sAddressMode = wrapm(p.ws); d.tAddressMode = wrapm(p.wt); d.rAddressMode = wrapm(p.wr);
+     d.lodMinClamp = p.lod_min < 0 ? 0 : p.lod_min; d.lodMaxClamp = p.lod_max;
+     d.maxAnisotropy = p.aniso < 1 ? 1 : p.aniso > 16 ? 16 : (NSUInteger)p.aniso;
++    // DM_ANISO: at least this much for the game's smooth, mipmapped textures (the pitch far from the camera); not for shadow maps and depth pyramids
++    static int more = -1; if (more < 0) { const char *e = getenv("DM_ANISO"); more = e ? atoi(e) : 0; if (more < 0 || more > 16) more = 0; if (more) MLOG("texture filtering: at least %dx anisotropic (DM_ANISO)", more); }
++    if ((NSUInteger)more > d.maxAnisotropy && p.magf && (p.minf == 3 || p.minf == 5) && !p.cmp_mode && !p.reduction && p.lod_max > 0) d.maxAnisotropy = (NSUInteger)more;
+     if (p.cmp_mode) d.compareFunction = (MTLCompareFunction)(p.cmp_func - 1);
+     // Reduction (NVN 1 min / 2 max): the minimum or maximum of the texels a filtered sample covers, per channel (Metal 26). Pokémon Legends: Z-A builds its depth pyramid with a min sampler
+     // (151607c7a92386cc reads the level above at an explicit LOD) and tests occlusion boxes against it; averaged, the pyramid is nearer than the scene at depth edges. Metal ignores the reduction
+@@ -8294,11 +8299,7 @@ static void td_dump(void) {
+     mtl_finish_gpu();
+     static id<MTLRenderPipelineState> ps; static id<MTLSamplerState> sp;
+     if (!ps) {
+-        static const char *src_msl =
+-            "#include <metal_stdlib>\nusing namespace metal;\n"
+-            "struct V { float4 p [[position]]; float2 uv; };\n"
+-            "vertex V vs(uint id [[vertex_id]]) { float2 uv = float2((id << 1) & 2, id & 2); V o; o.p = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); o.uv = uv; return o; }\n"
+-            "fragment float4 fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) { float4 c = t.sample(s, in.uv); return float4(c.rgb, 1); }\n";
++        static const char *src_msl = PIC_MSL;   // the player's picture settings (pes_picture.h)
+         NSError *e = nil; id<MTLLibrary> lib = [g_dev newLibraryWithSource:@(src_msl) options:nil error:&e];
+         MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+         d.vertexFunction = [lib newFunctionWithName:@"vs"]; d.fragmentFunction = [lib newFunctionWithName:@"fs"];
+@@ -8477,7 +8478,7 @@ static int present_encode(id<MTLCommandBuffer> cb, id<MTLTexture> src, id<MTLTex
+     // when the ratio difference is < 1% (the remainder from the game width being a multiple of 8 in the full-screen setup, e.g. 1952x900 versus 2868x1320 differs by 0.17%) fill directly, leaving no few-pixel border
+     double dw = dst.width, dh = dst.height, s = fmin(dw / cw, dh / ch);
+     MTLViewport vp = {floor((dw - cw * s) / 2), floor((dh - ch * s) / 2), round(cw * s), round(ch * s), 0, 1};
+-    if (fabs((dw / dh) / ((double)cw / ch) - 1) < 0.01) vp = (MTLViewport){0, 0, dw, dh, 0, 1};
++    if (g_pic_fit == PIC_STRETCH || fabs((dw / dh) / ((double)cw / ch) - 1) < 0.01) vp = (MTLViewport){0, 0, dw, dh, 0, 1};
+     int full = vp.originX == 0 && vp.originY == 0 && vp.width == dw && vp.height == dh;
+     static double last_vp[4];   // Log one line when the viewport changes (used by the real-device screen-level acceptance screen_check.py to check the aspect ratio)
+     if (memcmp(last_vp, &vp, sizeof last_vp)) { memcpy(last_vp, &vp, sizeof last_vp);
+@@ -8488,9 +8489,10 @@ static int present_encode(id<MTLCommandBuffer> cb, id<MTLTexture> src, id<MTLTex
+     id<MTLRenderCommandEncoder> en = [cb renderCommandEncoderWithDescriptor:rp];
+     [en setViewport:vp];
+     [en setRenderPipelineState:g_blit_pso]; [en setFragmentTexture:present_raw_src(src) atIndex:0]; [en setFragmentSamplerState:g_blit_samp atIndex:0];
+-    float uv[8] = {(float)cx / src.width, (float)cy / src.height, (float)cw / src.width, (float)ch / src.height,
++    float uv[16] = {(float)cx / src.width, (float)cy / src.height, (float)cw / src.width, (float)ch / src.height,
+                    (cx + 0.5f) / src.width, (cy + 0.5f) / src.height, (cx + cw - 0.5f) / src.width, (cy + ch - 0.5f) / src.height};
+     if (atomic_load_explicit(&g_origin_ll, memory_order_relaxed)) { uv[1] += uv[3]; uv[3] = -uv[3]; }   // lower-left origin: the window image is stored bottom-up
++    pic_uniforms(uv + 8, src.width, src.height);
+     [en setFragmentBytes:uv length:sizeof uv atIndex:0];
+     [en drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+     [en endEncoding];
+@@ -8506,12 +8508,16 @@ typedef struct { id<MTL4FXSpatialScaler> sc; id<MTLTexture> in, out; uint64_t ma
+ static fx_state g_fx_present;   // only the present thread encodes or replaces the scaler
+ static id<MTL4Compiler> g_fx_comp;
+ static int g_fx_mode = -1;   // 1 = metalfx, 0 = off
++static _Atomic int g_fx_want = -1;   // the player's switch while the game runs; -1: DM_PRESENT_UPSCALE
++void mtl_set_upscale(int on) { g_fx_want = on; }   // the present thread looks at the next frame
+ static int fx_mode(void) {
+-    if (g_fx_mode >= 0) return g_fx_mode;
++    static int seen = -1; int want = g_fx_want; if (g_fx_mode >= 0 && seen == want) return g_fx_mode;
++    seen = want;
+     const char *e = getenv("DM_PRESENT_UPSCALE"); int v = 0;
+     if (e && (!strcmp(e, "metalfx") || !strcmp(e, "1"))) v = 1;
+     else if (e && (!strcmp(e, "off") || !strcmp(e, "0"))) v = 0;
+     else if (e && *e) MLOG("[RED] DM_PRESENT_UPSCALE=%s: metalfx or off; keeping %s", e, v ? "metalfx" : "off");
++    if (want >= 0) v = want;
+     if (v && !(g_q4 && [MTLFXSpatialScalerDescriptor supportsMetal4FX:g_dev])) { MLOG("present upscaling: this GPU has no Metal 4 MetalFX spatial scaler; the present scales bilinearly"); v = 0; }
+     MLOG("present upscaling (DM_PRESENT_UPSCALE): %s", v ? "metalfx, MetalFX's spatial scaler where the picture is shown larger than the game renders it" : "off, bilinear");
+     return g_fx_mode = v;
+@@ -8575,7 +8581,7 @@ static int present_encode_m4(id<MTL4CommandBuffer> cb, id<MTLTexture> src, id<MT
+     present_pipeline(dst.pixelFormat);
+     double dw = dst.width, dh = dst.height, s = fmin(dw / cw, dh / ch);
+     MTLViewport vp = {floor((dw - cw * s) / 2), floor((dh - ch * s) / 2), round(cw * s), round(ch * s), 0, 1};
+-    if (fabs((dw / dh) / ((double)cw / ch) - 1) < 0.01) vp = (MTLViewport){0, 0, dw, dh, 0, 1};
++    if (g_pic_fit == PIC_STRETCH || fabs((dw / dh) / ((double)cw / ch) - 1) < 0.01) vp = (MTLViewport){0, 0, dw, dh, 0, 1};
+     int full = vp.originX == 0 && vp.originY == 0 && vp.width == dw && vp.height == dh;
+     const NSUInteger r0[4] = {cx, cy, cw, ch};
+     id<MTLTexture> tex = present_raw_src(src), up = fx_encode(&g_fx_present, cb, tex, r0, vp, dst.pixelFormat, 1);
+@@ -8595,6 +8601,7 @@ static int present_encode_m4(id<MTL4CommandBuffer> cb, id<MTLTexture> src, id<MT
+     uv[0] = (float)cx / tex.width; uv[1] = (float)cy / tex.height; uv[2] = (float)cw / tex.width; uv[3] = (float)ch / tex.height;
+     uv[4] = (cx + 0.5f) / tex.width; uv[5] = (cy + 0.5f) / tex.height; uv[6] = (cx + cw - 0.5f) / tex.width; uv[7] = (cy + ch - 0.5f) / tex.height;
+     if (atomic_load_explicit(&g_origin_ll, memory_order_relaxed)) { uv[1] += uv[3]; uv[3] = -uv[3]; }   // lower-left origin: the window image is stored bottom-up
++    pic_uniforms(uv + 8, tex.width, tex.height);
+     [g_present_args setAddress:g_present_uv[uv_i].gpuAddress atIndex:0];
+     [en setViewport:vp]; [en setRenderPipelineState:g_blit_pso];
+     [en drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+diff --git a/dm/host/haptics_apple.h b/dm/host/haptics_apple.h
+index 2fd1b0f..76cba89 100644
+--- a/dm/host/haptics_apple.h
++++ b/dm/host/haptics_apple.h
+@@ -4,4 +4,5 @@
+ #include "hle_haptics.h"
+ void dm_haptics_apple_init(void);
+ void dm_haptics_apple_controller(int player, GCController *controller);
++void dm_haptics_apple_gain(float v);   // the rumble's strength, while the game runs
+ void dm_haptics_apple_shutdown(void);
+diff --git a/dm/host/haptics_apple.m b/dm/host/haptics_apple.m
+index 530f6c9..74cb546 100644
+--- a/dm/host/haptics_apple.m
++++ b/dm/host/haptics_apple.m
+@@ -145,6 +145,7 @@ static void suspend(unsigned reason, BOOL on) {
+     };
+     if (on) { if (dispatch_get_specific(&queue)) stop(); else dispatch_sync(queue, stop); }
+ }
++void dm_haptics_apple_gain(float v) { if (queue && isfinite(v)) dispatch_async(queue, ^{ gain = fmaxf(0, fminf(3, v)); }); }
+ void dm_haptics_apple_shutdown(void) {
+     if (queue) suspend(DM_HAPTICS_INACTIVE, YES);
+ }
+diff --git a/dm/host/hle_haptics.c b/dm/host/hle_haptics.c
+index 2b31d06..d185ca9 100644
+--- a/dm/host/hle_haptics.c
++++ b/dm/host/hle_haptics.c
+@@ -33,6 +33,11 @@ void dm_haptics_route(int p, int on) {
+     clear_locked(p);
+     pthread_mutex_unlock(&lock);
+ }
++void dm_haptics_enable(int on) {
++    pthread_mutex_lock(&lock);
++    enabled = on; for (int p = 0; p < DM_PLAYERS; p++) clear_locked(p);
++    pthread_mutex_unlock(&lock);
++}
+ void dm_haptics_clear(int p) {
+     if (!valid(p)) return;
+     pthread_mutex_lock(&lock); clear_locked(p); pthread_mutex_unlock(&lock);
+diff --git a/dm/host/hle_haptics.h b/dm/host/hle_haptics.h
+index 1704d4f..e6835d0 100644
+--- a/dm/host/hle_haptics.h
++++ b/dm/host/hle_haptics.h
+@@ -12,6 +12,7 @@ enum { DM_HAPTICS_INACTIVE = 1, DM_HAPTICS_INTERRUPTED = 2 };
+ // No hardware calls on the sending thread. A changed epoch invalidates all older queued snapshots.
+ void dm_haptics_init(void (*sink)(dm_haptic_state), int enabled);
+ void dm_haptics_route(int player, int available);   // clears old state even when availability stays the same
++void dm_haptics_enable(int on);                    // the player's switch, while the game runs
+ void dm_haptics_clear(int player);                 // engine reset: needs a fresh game signal
+ uint64_t dm_haptics_epoch(int player);
+ uint32_t dm_haptics_available(void);
+diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
+index 054af89..86fbd84 100644
+--- a/dm/ios/Sources/DmGamepad.m
++++ b/dm/ios/Sources/DmGamepad.m
+@@ -30,6 +30,7 @@
+ #include "front.h"
+ #include "game_profile.h"
+ #include "haptics_apple.h"
++#include "pes_picture.h"
+ 
+ enum { B_A = 0, B_B, B_X, B_Y, B_LS, B_RS, B_L, B_R, B_ZL, B_ZR, B_PLUS, B_MINUS, B_LEFT, B_UP, B_RIGHT, B_DOWN, B_N };
+ enum { I_DPAD = B_LEFT, I_STICK = B_N, I_SWAP, I_EDIT, I_N };   // what the player can move: a key by its own number, the D-pad as one, then these
+@@ -533,8 +534,8 @@ static CGFloat dist(CGPoint a, CGPoint b) { return hypot(a.x - b.x, a.y - b.y);
+     if (!_gameTouch) { dm_touch_set(NULL, 0); return; }   // the player turned the game's touch screen off: nothing reaches the host, not even a stale finger
+     CGRect b = self.bounds; CGFloat w = b.size.width, h = b.size.height;
+     if (w <= 0 || h <= 0) return;
+-    if (w / h > 16.0 / 9.0) w = h * 16.0 / 9.0; else h = w * 9.0 / 16.0;
+-    CGFloat x0 = (b.size.width - w) / 2, y0 = (b.size.height - h) / 2;
++    double r[4]; pic_rect(w, h, r); w = r[2]; h = r[3];   // where front_ios.m puts the picture
++    CGFloat x0 = r[0], y0 = r[1];
+     dm_touch t[16]; int n = 0;
+     for (int i = 0; i < 16; i++) if (_game[i]) {
+         CGPoint p = [_game[i] locationInView:self];
+@@ -734,6 +735,18 @@ static void read_pad(GCExtendedGamepad *g) {
+ @end
+ 
+ UIView *dm_gamepad_view(CGRect frame) { DmGamepad *v = [[DmGamepad alloc] initWithFrame:frame]; g_view = v; return v; }
++@implementation DmGamepad (Settings)
++// A setting changed behind the gear while the game runs (front_ios.m dm_setting_live), on the main thread; NO: not one of the pad's
++- (BOOL)change:(const char *)env to:(BOOL)on {
++    if (!strcmp(env, "DM_TOUCH_HAPTICS")) { _touchFeedback = on ? [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] : nil; [_touchFeedback prepare]; }
++    else if (!strcmp(env, "DM_TOUCH_CONTROLS")) { _showControls = on; [self padsChanged]; }
++    else if (!strcmp(env, "DM_RIGHT_STICK_VISIBLE")) { _showRightStick = on; [self applyLayout]; [self setNeedsLayout]; }
++    else if (!strcmp(env, "DM_TOUCH_INPUT")) { _gameTouch = on; [self reset]; if (!on) dm_touch_set(NULL, 0); }
++    else return NO;
++    return YES;
++}
++@end
++int dm_gamepad_setting(const char *env, int on) { return [g_view change:env to:on != 0]; }
+ void dm_gamepad_reset(void) {   // On resign active: release everything (a key held while switching away and released in background gets no "release")
+     dispatch_async(dispatch_get_main_queue(), ^{ [g_view reset]; });
+     pthread_mutex_lock(&g_mu); g_pad_btn = 0; g_shake_btn = 0; g_pad_lx = g_pad_ly = g_pad_rx = g_pad_ry = 0; pthread_mutex_unlock(&g_mu); publish();
+diff --git a/dm/ios/Sources/front_ios.m b/dm/ios/Sources/front_ios.m
+index 1b474ef..a587819 100644
+--- a/dm/ios/Sources/front_ios.m
++++ b/dm/ios/Sources/front_ios.m
+@@ -10,17 +10,21 @@
+ #include "dm.h"
+ #include "haptics_apple.h"
+ #include "pes_hud.h"
++#include "pes_picture.h"
+ 
+ UIView *dm_gamepad_view(CGRect frame);
+ void dm_gamepad_reset(void);
+ void front_ios_boot(void);
+ int front_ios_boot_ok(void);
++UIView *dm_game_settings(void *view_controller);
++int dm_gamepad_setting(const char *env, int on);
++void mtl_set_upscale(int on);
+ bool dm_show_launcher(void *view_controller, void (*done)(void));   // Launcher.swift: false = no launcher (no dm/launcher.json, or DM_LAUNCHER=0)
+ 
+ static CAMetalLayer *g_layer;
+ static void front_ios_power_watch(void);
+ static void front_ios_audio_watch(void);
+-static PesHud *front_ios_hud(void);
++static PesHud *front_ios_hud(int always);
+ 
+ @interface DmGameView : UIView
+ @end
+@@ -46,6 +50,7 @@ static PesHud *front_ios_hud(void);
+ @property (nonatomic, strong) DmGameView *game;
+ @property (nonatomic, strong) UIView *pad;
+ @property (nonatomic, strong) PesHud *hud;
++@property (nonatomic, strong) UIView *gear;
+ @property (nonatomic) BOOL launched;
+ - (void)startGame;
+ @end
+@@ -69,6 +74,7 @@ static void launcher_done(void) { [g_root startGame]; }
+ - (void)startGame {
+     if (self.game) return;
+     if (getenv("DM_METAL_HUD") && atoi(getenv("DM_METAL_HUD"))) setenv("MTL_HUD_ENABLED", "1", 0);   // Metal reads it when a device is made: before the game view makes its own (an env file's DM_METAL_HUD sets it in main.m already)
++    pic_load();   // the picture settings, before the first frame and the first layout
+     self.game = [[DmGameView alloc] initWithFrame:self.view.bounds];
+     [self.view addSubview:self.game];
+     g_layer = (CAMetalLayer *)self.game.layer;
+@@ -77,8 +83,12 @@ static void launcher_done(void) { [g_root startGame]; }
+     self.pad = dm_gamepad_view(self.view.bounds);
+     self.pad.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+     [self.view addSubview:self.pad];
+-    self.hud = front_ios_hud();   // above the pad, which hides while a controller is connected
++    self.hud = front_ios_hud(0);   // above the pad, which hides while a controller is connected
+     if (self.hud) [self.view addSubview:self.hud];
++    if (!getenv("DM_GEAR") || atoi(getenv("DM_GEAR"))) {
++        self.gear = dm_game_settings((__bridge void *)self);   // the settings page's rows over the running game (Launcher.swift); nil without a launcher
++        if (self.gear) [self.view addSubview:self.gear];
++    }
+     [self.view setNeedsLayout]; [self.view layoutIfNeeded];
+     UIApplication.sharedApplication.idleTimerDisabled = YES;
+     front_ios_boot();
+@@ -86,9 +96,8 @@ static void launcher_done(void) { [g_root startGame]; }
+ - (void)viewDidLayoutSubviews {
+     [super viewDidLayoutSubviews];
+     CGRect b = self.view.bounds; if (!self.game) return;
+-    CGFloat w = b.size.width, h = b.size.height;   // Fit 16:9 into the whole screen
+-    if (w / h > 16.0 / 9.0) w = h * 16.0 / 9.0; else h = w * 9.0 / 16.0;
+-    self.game.frame = CGRectMake(floor((b.size.width - w) / 2), floor((b.size.height - h) / 2), w, h);
++    double r[4]; pic_rect(b.size.width, b.size.height, r);   // 16:9 inside the whole screen, or over all of it (DM_PICTURE_FIT)
++    self.game.frame = CGRectMake(r[0], r[1], r[2], r[3]);
+     if (self.hud) self.hud.frame = pes_hud_frame(b, self.view.safeAreaInsets);
+ }
+ - (void)viewDidAppear:(BOOL)a {
+@@ -122,13 +131,28 @@ static void front_ios_power_watch(void) {
+ 
+ // The performance HUD (pes_hud.h), on unless DM_HUD=0. Its frame rate is the frames put on screen in the last second (nvn_mtl.m counts them; frames the display link merged away are not counted)
+ uint64_t mtl_present_count(void);
+-static PesHud *front_ios_hud(void) {
+-    const char *e = getenv("DM_HUD"); if (e && !atoi(e)) return nil;
++static PesHud *front_ios_hud(int always) {
++    const char *e = getenv("DM_HUD"); if (!always && e && !atoi(e)) return nil;
+     PesHud *h = [[PesHud alloc] initWithFrame:CGRectZero]; [h startCounting:^{ return mtl_present_count(); }];
+     LOG("front end: performance HUD on");
+     return h;
+ }
+ 
++// A setting changed behind the gear in the game, on the main thread. What is not here is read once, when the game starts: Launcher.swift marks those rows (restartSettings)
++void dm_setting_live(const char *env, const char *value) {
++    int on = atoi(value);
++    if (!strcmp(env, "DM_PIC_OFF")) { g_pic_off = on; return; }   // held to compare
++    if (pic_setting(env, value)) { if (!strcmp(env, "DM_PICTURE_FIT")) [g_root.view setNeedsLayout]; }
++    else if (!strcmp(env, "DM_HUD")) {
++        if (on && !g_root.hud) { g_root.hud = front_ios_hud(1); [g_root.view insertSubview:g_root.hud aboveSubview:g_root.pad]; [g_root.view setNeedsLayout]; }
++        g_root.hud.hidden = !on;
++    }
++    else if (!strcmp(env, "DM_PRESENT_UPSCALE")) mtl_set_upscale(!strcmp(value, "metalfx"));
++    else if (!strcmp(env, "DM_RUMBLE")) dm_haptics_enable(on);
++    else if (!strcmp(env, "DM_RUMBLE_GAIN")) dm_haptics_apple_gain(strtof(value, NULL));
++    else dm_gamepad_setting(env, on);
++}
++
+ void *front_metal_layer(void) { return (__bridge void *)g_layer; }
+ void front_run(void (*guest)(void)) { guest(); }   // Already on main.m's big-stack thread
+ 

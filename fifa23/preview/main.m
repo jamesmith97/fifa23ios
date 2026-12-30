@@ -3,6 +3,10 @@
 #import <GameController/GameController.h>
 #include "front.h"
 #include "pes_hud.h"
+#define PIC_STATE
+#include "pes_picture.h"
+UIView *dm_game_settings(void *view_controller);
+void dm_setting_live(const char *env, const char *value) { NSLog(@"live: %s = %s", env, value); pic_setting(env, value); }
 bool dm_show_launcher(void *view_controller, void (*done)(void));
 UIView *dm_gamepad_view(CGRect frame);
 static uint64_t g_buttons; static int32_t g_lx;
@@ -79,6 +83,13 @@ static void testEditor(UIView *pad) {
         UIView *pad = dm_gamepad_view(self.view.bounds); [self.view addSubview:pad];
         PesHud *hud = [[PesHud alloc] initWithFrame:pes_hud_frame(self.view.bounds, self.view.safeAreaInsets)]; [self.view addSubview:hud];
         double start = CACurrentMediaTime(); [hud startCounting:^{ return (uint64_t)((CACurrentMediaTime() - start) * 60); }];
+        UIView *gear = dm_game_settings((__bridge void *)self); expect(gear != nil, @"the gear is there"); [self.view addSubview:gear]; [gear layoutIfNeeded];
+        if (getenv("PREVIEW_GEAR")) {
+            UIButton *b = (UIButton *)gear.subviews.firstObject;
+            expect([gear hitTest:b.center withEvent:nil] == b && ![gear hitTest:CGPointMake(200, 200) withEvent:nil], @"only the gear takes touches");
+            [b sendActionsForControlEvents:UIControlEventTouchUpInside]; [gear layoutIfNeeded];
+            expect(gear.subviews.count == 2 && [gear hitTest:CGPointMake(200, 200) withEvent:nil] && ![gear hitTest:CGPointMake(gear.bounds.size.width - 100, 200) withEvent:nil], @"the panel opens and leaves the other side to the game");
+        }
         NSLog(@"controllers: %lu, view: %@", (unsigned long)GCController.controllers.count, NSStringFromCGRect(pad.bounds));
         // The simulator may report a controller, which hides the touch buttons
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
