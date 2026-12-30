@@ -2,7 +2,7 @@
 name: FIFA23 Thai check
 on:
   push:
-    branches: [main, claude/project-thread-bkpitn]
+    branches: [main, claude/project-thread-bkpitn, claude/project-thread-bspq93]
     paths: ['.github/workflows/fifa23-thai.yml', 'fifa23/thai/**']
 permissions:
   contents: read
@@ -31,5 +31,6 @@ jobs:
         run: |
           umask 077; trap 'rm -f "$RUNNER_TEMP/prod.keys"' EXIT; printf '%s\n' "$KEYS" > "$RUNNER_TEMP/prod.keys"; py="$RUNNER_TEMP/venv/bin/python3"
           "$py" fifa23/thai/pull.py "$RUNNER_TEMP/tl" "$RUNNER_TEMP/nxrom.so" /mnt/game/Fifa23v1.0_partjoined.nsp /mnt/game/Fifa23v1.0.3.nsp "$RUNNER_TEMP/prod.keys" "$RUNNER_TEMP/pulled"
-          "$py" fifa23/thai/make_mod.py "$RUNNER_TEMP/pulled" "$RUNNER_TEMP/thai" fifa23/thai/thai.csv
+          bash fifa23/thai/get.sh "$RUNNER_TEMP/thai.csv"
+          "$py" fifa23/thai/make_mod.py "$RUNNER_TEMP/pulled" "$RUNNER_TEMP/thai" "$RUNNER_TEMP/thai.csv"
           (cd "$RUNNER_TEMP/thai" && find . -type f -exec sha256sum {} +)

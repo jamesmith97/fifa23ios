@@ -169,7 +169,8 @@ jobs:
           "$py" -m pip install -q -r fifa23/thai/requirements.txt
           "$py" -c 'import sys; sys.path.insert(0, sys.argv[1]); from resourcefs import build_library; build_library(sys.argv[2])' "$RUNNER_TEMP/tl/tools/nxrom" "$RUNNER_TEMP/nxrom.dylib"
           "$py" fifa23/thai/pull.py "$RUNNER_TEMP/tl" "$RUNNER_TEMP/nxrom.dylib" "$RUNNER_TEMP/game/Fifa23v1.0_partjoined.nsp" "$RUNNER_TEMP/game/Fifa23v1.0.3.nsp" "$RUNNER_TEMP/prod.keys" "$RUNNER_TEMP/pulled"
-          "$py" fifa23/thai/make_mod.py "$RUNNER_TEMP/pulled" "$RUNNER_TEMP/thai" fifa23/thai/thai.csv
+          bash fifa23/thai/get.sh "$RUNNER_TEMP/thai.csv"
+          "$py" fifa23/thai/make_mod.py "$RUNNER_TEMP/pulled" "$RUNNER_TEMP/thai" "$RUNNER_TEMP/thai.csv"
           rm -rf "$RUNNER_TEMP/pulled"
       - name: Build
         if: env.READY == 'true'
