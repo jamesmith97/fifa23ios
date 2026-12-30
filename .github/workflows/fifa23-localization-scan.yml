@@ -56,7 +56,9 @@ jobs:
           set -euo pipefail
           test -n "$KEYS" || { echo "::error::FIFA23_PROD_KEYS is not configured"; exit 1; }
           umask 077
+          trap 'rm -f "$RUNNER_TEMP/prod.keys"' EXIT
           printf '%s\n' "$KEYS" > "$RUNNER_TEMP/prod.keys"
+          chmod 600 "$RUNNER_TEMP/prod.keys"
           mkdir -p "$RUNNER_TEMP/survey"
           "$RUNNER_TEMP/nx_extract/nx_extract" "$RUNNER_TEMP/prod.keys" \
             "$RUNNER_TEMP/game/Fifa23v1.0_partjoined.nsp" \
@@ -88,6 +90,7 @@ jobs:
           out = root / "localization/files"
           keys = root / "prod.keys"
           keys.write_text(os.environ["KEYS"] + "\n")
+          os.chmod(keys, 0o600)
           lib = build_library(root / "nxrom.dylib")
           selected = [
               "data/loc/locale.big",
