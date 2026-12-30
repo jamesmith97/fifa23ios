@@ -93,6 +93,9 @@ jobs:
       - name: BC texture converter, on the CPU and the GPU
         if: always()
         run: bash fifa23/bc/test.sh "$RUNNER_TEMP/bcx"
+      - name: The choice between 30 and 60 fps
+        if: always()
+        run: clang -Wall -Wextra -Werror fifa23/fps/test.c -o "$RUNNER_TEMP/fps_test" && "$RUNNER_TEMP/fps_test"
       - name: Game memory in files
         if: always()
         run: |

@@ -13,6 +13,9 @@ python3 "$here/bc/embed.py" dm/gfx/tex/bcx_msl.inc "$here"/bc/bcx_tables.h "$her
 git apply "$here/bc/bc-textures.patch"
 # The game's own texture compression in the log: its options, and its blocks in the long-frame lines
 git apply "$here/gamebc/compress-log.patch"
+# Menus and replays, which the game holds at 30 fps, at 60 while the GPU has time (the launcher's frame rate setting at 60)
+cp "$here/fps/nvn_f60.h" dm/gfx/nvn/
+git apply "$here/fps/menus-60.patch"
 # The game's memory in files when it does not fit iOS's limit for the app, and memory readings in Documents/memory.tsv
 cp "$here/ram/guest_file.h" dm/host/
 git apply "$here/ram/guest-files.patch"
