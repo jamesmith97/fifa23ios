@@ -1,0 +1,39 @@
+# Takes the game's fonts and its packages' file lists out of the owner's game files, into the private release fifa23-fonts, for the Thai translation.
+name: FIFA23 fonts
+on:
+  push:
+    branches: [claude/project-thread-bkpitn]
+    paths: ['.github/workflows/fifa23-fonts.yml', 'fifa23/thai/pull_fonts.py', 'fifa23/thai/linux/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fonts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+      REPO: jamesmith97/fifa23build
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reader
+        run: |
+          git clone -q https://github.com/ohxiaoguang/touchline23 "$RUNNER_TEMP/tl"
+          git -C "$RUNNER_TEMP/tl" checkout -q 229be41
+          cc -shared -fPIC -O2 -D_GNU_SOURCE -Ififa23/thai/linux -o "$RUNNER_TEMP/nxrom.so" "$RUNNER_TEMP/tl/dm/resource/nxrom.c" -lcrypto -lpthread
+      - name: Game files
+        run: |
+          df -h / /mnt
+          sudo mkdir -p /mnt/game && sudo chown "$USER" /mnt/game
+          gh release download game-files-fifa23 --repo "$REPO" --dir /mnt/game --pattern 'Fifa23v1.0_part*.bcut' --pattern 'Fifa23v1.0.3.nsp'
+          bash fifa23/join_parts.sh /mnt/game
+      - name: Fonts
+        env:
+          KEYS: ${{ secrets.FIFA23_PROD_KEYS }}
+        run: |
+          umask 077; trap 'rm -f "$RUNNER_TEMP/prod.keys"' EXIT
+          printf '%s\n' "$KEYS" > "$RUNNER_TEMP/prod.keys"
+          python3 fifa23/thai/pull_fonts.py "$RUNNER_TEMP/tl" "$RUNNER_TEMP/nxrom.so" /mnt/game/Fifa23v1.0_partjoined.nsp /mnt/game/Fifa23v1.0.3.nsp "$RUNNER_TEMP/prod.keys" "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP" && tar czf fifa23-fonts.tgz out
+          gh release view fifa23-fonts --repo "$REPO" > /dev/null 2>&1 || gh release create fifa23-fonts --repo "$REPO" --prerelease --title "FIFA 23 fonts" --notes "The game's own fonts and file lists, for the Thai translation. For the owner's own use."
+          gh release upload fifa23-fonts fifa23-fonts.tgz --repo "$REPO" --clobber
