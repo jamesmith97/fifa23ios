@@ -11,8 +11,8 @@ git apply "$here/thai-buttons.patch"
 cp "$here"/bc/bcx_gpu.[hm] dm/gfx/tex/
 python3 "$here/bc/embed.py" dm/gfx/tex/bcx_msl.inc "$here"/bc/bcx_tables.h "$here"/bc/bcx_core.h "$here"/bc/bcx_kernel.metal
 git apply "$here/bc/bc-textures.patch"
-# The game's own texture compression without its slowest search, which froze the menus on an A16
-git apply "$here/gamebc/quick-compress.patch"
+# The game's own texture compression in the log: its options, and its blocks in the long-frame lines
+git apply "$here/gamebc/compress-log.patch"
 # The game's memory in files when it does not fit iOS's limit for the app, and memory readings in Documents/memory.tsv
 cp "$here/ram/guest_file.h" dm/host/
 git apply "$here/ram/guest-files.patch"
@@ -27,8 +27,6 @@ grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml
 # The A18 target lets the compiler use instructions that an M1 iPad does not have (nxnative saw SIGILL); M1 is the oldest chip supported
 sed -i.bak 's/-mcpu=apple-a18/-mcpu=apple-m1/' dm/ios/project.yml dm/ios/tools/compile_check.py
 grep -q -- '-mcpu=apple-m1' dm/ios/project.yml
-# The shader tools changed, so the version that ties the app to its shaders does too
-python3 dm/gfx/tools/dmsh_chain.py --header
 [ -z "${SKIP_SHADER_TOOLS:-}" ] || exit 0
 # With another Metal compiler than the locked one, build through the project's own wrapper, which still insists on the locked translator
 if ! differing=$(python3 dm/gfx/tools/dmsh_chain.py --check-tools); then

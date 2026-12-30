@@ -30,7 +30,7 @@ index 8bbd0eb..c853cce 100644
                dm_longframe_note(b); } }
          uint64_t g0, g1; if (frame_rec() && mtl_gpu_span(f - 8, &g0, &g1)) { trow(f - 8, "@gpu_beg_ms", (g0 - g_t0_ns) / 1e6); trow(f - 8, "@gpu_end_ms", (g1 - g_t0_ns) / 1e6); } }
 diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
-index 1b59363..a66fb41 100644
+index 1b59363..4615008 100644
 --- a/dm/gfx/nvn/nvn_mtl.m
 +++ b/dm/gfx/nvn/nvn_mtl.m
 @@ -22,6 +22,8 @@
@@ -193,7 +193,7 @@ index 1b59363..a66fb41 100644
 +    id<MTLBuffer> pb; size_t po = arena_alloc(BCX_PARAMS, &pb);
 +    bcx_params(kind, (uint8_t *)pb.contents + po, src.gpuAddress + so, srow, simg, blk.gpuAddress + blk_off, row, img, z.width, z.height, z.depth);
 +    id<MTL4ComputeCommandEncoder> b = blit();
-+    [b setArgumentTable:at]; [at setAddress:pb.gpuAddress + po atIndex:0]; [b setComputePipelineState:ps];
++    [b setArgumentTable:at]; g_blit_ct = 0; [at setAddress:pb.gpuAddress + po atIndex:0]; [b setComputePipelineState:ps];   // the game's next dispatch in this encoder sets its own table again (dispatch_enc)
 +    [b dispatchThreadgroups:bcx_groups(z.width, z.height, z.depth) threadsPerThreadgroup:BCX_TG];
 +    [b barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageBlit visibilityOptions:MTL4VisibilityOptionDevice];
 +    enc_b_copy_buffer_texture(b, blk, blk_off, row, img, z, d, sl, lv, o);
