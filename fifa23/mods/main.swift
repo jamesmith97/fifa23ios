@@ -20,6 +20,7 @@ func mod(_ path: String) -> Data? { try? Data(contentsOf: store.root.appendingPa
 
 expect(ModPath.game("files/data/loc/locale.big") == "data/loc/locale.big" && ModPath.game("locale.big") == "data/loc/locale.big", "locale.big, wrapped or alone")
 expect(ModPath.game("Mod/romfs/DATA/UI/imgassets/heads/2dheads1.BIG") == "data/ui/imgAssets/heads/2dheads1.big" && ModPath.game("x/Data0.big") == "data0.big", "the game's own spelling")
+expect(ModPath.game("Thai/locale.big.splice") == "data/loc/locale.big.splice" && ModPath.game("data1.bh.splice") == "data1.bh.splice", "changes to a game file")
 expect(ModPath.game("a/readme.txt") == nil && ModPath.game("__MACOSX/._data0.big") == nil && ModPath.game("m/exefs/main") == nil && ModPath.game("../data/../x.big") == nil, "what is not a game file")
 
 let locale = big(3_000_001)

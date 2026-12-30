@@ -108,6 +108,20 @@ private final class ResourceScan: ObservableObject {
     }
 }
 
+/// Thai as one of the game's languages: a translated language file in the app (fifa23/thai), which not every build has.
+private enum Thai {
+    static let code = "th-TH"
+    static let folder: String? = {
+        guard let path = Bundle.main.resourceURL?.appendingPathComponent("dm/thai").path, FileManager.default.fileExists(atPath: path + "/data/loc/locale.big.splice") else { return nil }
+        return path
+    }()
+    static func offer(_ s: Setting) -> Setting {
+        guard s.env == "DM_LANG", folder != nil, let options = s.options else { return s }
+        return Setting(env: s.env, kind: s.kind, label: s.label, note: s.note, def: s.def, options: [[code, "ไทย"]] + options, min: s.min, max: s.max, step: s.step,
+                       section: s.section, level: s.level, needs: s.needs, on: s.on, off: s.off)
+    }
+}
+
 /// The mods in Documents/mods (Mods.swift): what the page shows and changes.
 private final class ModList: ObservableObject {
     static let store = ModStore(root: documents.appendingPathComponent("mods"))
@@ -125,11 +139,14 @@ private final class ModList: ObservableObject {
         }
     }
 
-    /// Before the game starts: the mods that are on, unless an env file names its own.
+    /// Before the game starts: the mods that are on, unless an env file names its own. The Thai the app came with stands in for the game's English, below every mod.
     static func apply() {
-        let kept = ProcessInfo.processInfo.environment["DM_ENV_FILE_KEYS"] ?? ""
-        guard !kept.split(separator: " ").contains("DM_ROMFS_OVERLAY") else { return }
-        if let roots = store.overlay { setenv("DM_ROMFS_OVERLAY", roots, 1); fputs("launcher: mods \(roots)\n", stderr) } else { unsetenv("DM_ROMFS_OVERLAY") }
+        let kept = (ProcessInfo.processInfo.environment["DM_ENV_FILE_KEYS"] ?? "").split(separator: " ")
+        var thai: String?
+        if let folder = Thai.folder, ProcessInfo.processInfo.environment["DM_LANG"] == Thai.code { setenv("DM_LANG", "en-US", 1); thai = folder }
+        guard !kept.contains("DM_ROMFS_OVERLAY") else { return }
+        let roots = [store.overlay, thai].compactMap { $0 }.joined(separator: ":")
+        if !roots.isEmpty { setenv("DM_ROMFS_OVERLAY", roots, 1); fputs("launcher: mods \(roots)\n", stderr) } else { unsetenv("DM_ROMFS_OVERLAY") }
     }
 }
 
@@ -716,7 +733,7 @@ public func dmShowLauncher(_ viewController: UnsafeMutableRawPointer, _ done: @c
     guard let url = Bundle.main.resourceURL?.appendingPathComponent("dm/launcher.json"), let data = try? Data(contentsOf: url) else { return false }
     guard let file = try? JSONDecoder().decode(SettingsFile.self, from: data), !file.settings.isEmpty else { fputs("[RED] launcher: dm/launcher.json cannot be read; starting the game\n", stderr); return false }
     let parent = Unmanaged<UIViewController>.fromOpaque(viewController).takeUnretainedValue()
-    let model = LauncherModel(file.settings + [padLabels])
+    let model = LauncherModel(file.settings.map(Thai.offer) + [padLabels])
     var host: UIViewController?
     let view = LauncherView(m: model) {
         guard let h = host else { return }

@@ -31,6 +31,7 @@ enum ModPath {
     }()
 
     static func game(_ path: String) -> String? {
+        if path.lowercased().hasSuffix(".splice") { return game(String(path.dropLast(7))).map { $0 + ".splice" } }   // changes to a game file (splice.h)
         let parts = path.split(separator: "/").map(String.init), low = parts.map { $0.lowercased() }
         guard let base = low.last, !parts.contains(where: { $0.hasPrefix(".") || $0 == "__MACOSX" }), !low.contains("exefs") else { return nil }
         if let i = low.lastIndex(of: "data"), i < parts.count - 1 {   // the game tells upper from lower case: files it is known to have get its spelling
