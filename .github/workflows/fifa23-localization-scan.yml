@@ -19,7 +19,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ohxiaoguang/touchline23
-          ref: 229be41
+          ref: 229be41d5270d07da1eca12bf6f1e862840b0d8e
           path: touchline23
       - name: Checkout private game-file access helper
         uses: actions/checkout@v4
