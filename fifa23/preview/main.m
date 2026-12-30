@@ -6,6 +6,7 @@
 #define PIC_STATE
 #include "pes_picture.h"
 UIView *dm_game_settings(void *view_controller);
+void dm_show_report(void);
 void dm_setting_live(const char *env, const char *value) { NSLog(@"live: %s = %s", env, value); pic_setting(env, value); }
 bool dm_show_launcher(void *view_controller, void (*done)(void));
 UIView *dm_gamepad_view(CGRect frame);
@@ -90,6 +91,7 @@ static void testEditor(UIView *pad) {
             [b sendActionsForControlEvents:UIControlEventTouchUpInside]; [gear layoutIfNeeded];
             expect(gear.subviews.count == 2 && [gear hitTest:CGPointMake(200, 200) withEvent:nil] && ![gear hitTest:CGPointMake(gear.bounds.size.width - 100, 200) withEvent:nil], @"the panel opens and leaves the other side to the game");
         }
+        if (getenv("PREVIEW_REPORT")) dispatch_async(dispatch_get_main_queue(), ^{ dm_show_report(); });
         NSLog(@"controllers: %lu, view: %@", (unsigned long)GCController.controllers.count, NSStringFromCGRect(pad.bounds));
         // The simulator may report a controller, which hides the touch buttons
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{

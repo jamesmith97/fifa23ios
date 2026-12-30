@@ -105,6 +105,9 @@ jobs:
       - name: Mods
         if: always()
         run: bash fifa23/mods/test.sh
+      - name: Bug reports
+        if: always()
+        run: bash fifa23/report/test.sh
       - name: Game memory in files
         if: always()
         run: |
@@ -185,6 +188,7 @@ jobs:
           # The Thai translation lies next to the game's language settings; it needs no Xcode step of its own
           app=$(unzip -Z1 "$RUNNER_TEMP/FIFA23.ipa" | grep -m1 -oE '^Payload/[^/]+\.app/' || true)
           mkdir -p "$RUNNER_TEMP/add/${app}dm"; mv "$RUNNER_TEMP/thai" "$RUNNER_TEMP/add/${app}dm/thai"
+          echo "$GITHUB_RUN_NUMBER" > "$RUNNER_TEMP/add/${app}dm/build.txt"   # bug reports name the build
           (cd "$RUNNER_TEMP/add" && zip -qr "$RUNNER_TEMP/FIFA23.ipa" Payload)
       - name: Send the app and log to the private release
         if: always() && env.READY == 'true'

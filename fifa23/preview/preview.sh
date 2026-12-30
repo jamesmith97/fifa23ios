@@ -27,7 +27,7 @@ for f in "$src/dm/ios/Sources/DmGamepad.m" "$here/main.m"; do
 done
 xcrun swiftc -target $target -sdk "$sdk" -swift-version 5 -parse-as-library -suppress-warnings -o "$app/Preview" \
   "$src"/dm/apple/{AboutTouchline,LauncherSettings,ResourceDiscovery}.swift "$src/gui/Sources/PackagingModel/Localization.swift" \
-  "$src"/dm/ios/Sources/{BundledResources,Mods,Launcher}.swift "$obj"/*.o -framework UIKit -framework GameController -framework CoreMotion
+  "$src"/dm/ios/Sources/{BundledResources,Mods,Report,ReportBody,Launcher}.swift "$obj"/*.o -framework UIKit -framework GameController -framework CoreMotion
 codesign -s - -f "$app"
 
 shot() {   # device, name, then the app's settings
@@ -59,6 +59,7 @@ print(next(t["identifier"] for n in names for t in reversed(types) if t["name"].
   shot "$dev" $kind-about SIMCTL_CHILD_DM_LAUNCHER_PAGE=about
   shot "$dev" $kind-buttons SIMCTL_CHILD_PREVIEW_PAD=1
   shot "$dev" $kind-gear SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_GEAR=1
+  shot "$dev" $kind-report SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_REPORT=1
   shot "$dev" $kind-moved SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_EDIT=1
   shot "$dev" $kind-edit SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_EDIT=1 SIMCTL_CHILD_PREVIEW_STAY=1
   xcrun simctl shutdown "$dev"

@@ -448,6 +448,7 @@ private struct LauncherView: View {
             HStack(spacing: 10) {
                 Button { show(.donate) } label: { pill("สนับสนุน", "heart", phone) }.buttonStyle(.plain)
                 Link(destination: contactPage) { pill("ติดต่อสอบถาม", "message", phone) }.buttonStyle(.plain)
+                Button { showReport(playing: false) } label: { pill("แจ้งบัค", "ladybug", phone) }.buttonStyle(.plain)
             }
             Button { show(.about) } label: {
                 Text("FIFA 23 Launcher · by JPCPhone").font(.footnote).foregroundStyle(Look.dim).contentShape(.rect)
@@ -771,6 +772,10 @@ private struct GamePanel: View {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
+                    Button { showReport(playing: true) } label: {
+                        Label("แจ้งบัคให้ผู้พัฒนา", systemImage: "ladybug").font(.body.weight(.medium)).frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Color.white.opacity(0.16), in: .capsule).contentShape(.capsule)
+                    }.buttonStyle(.plain)
                     Text("ทุกข้อมีผลทันที ยกเว้นข้อที่มีป้าย ↻ ต้องปิดเกมแล้วเปิดใหม่").font(.footnote).foregroundStyle(Look.restart)
                     ForEach(m.groups) { group in
                         Text(groupNames[group.id] ?? group.id).font(.subheadline.weight(.medium)).foregroundStyle(Look.dim)
@@ -860,6 +865,8 @@ public func dmGameSettings(_ viewController: UnsafeMutableRawPointer) -> UnsafeM
     let view = GearView(settings.filter { $0.env != "DM_GEAR" }, in: Unmanaged<UIViewController>.fromOpaque(viewController).takeUnretainedValue())
     return Unmanaged.passRetained(view).autorelease().toOpaque()
 }
+
+@_cdecl("dm_show_report") public func dmShowReport() { showReport(playing: true) }   // for the preview
 
 // Shows the launcher over the root view controller and calls done once the settings are in the environment; false (done is not called) when there is no launcher
 @_cdecl("dm_show_launcher")
