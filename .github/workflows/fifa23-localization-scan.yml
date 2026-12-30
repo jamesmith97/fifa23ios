@@ -41,7 +41,7 @@ jobs:
           gh release download game-files-fifa23 --repo jamesmith97/fifa23build --dir "$RUNNER_TEMP/game" \
             --pattern 'Fifa23v1.0_part*.bcut' --pattern 'Fifa23v1.0.3.nsp'
           bash fifa23ios/fifa23/join_parts.sh "$RUNNER_TEMP/game"
-          test -s "$RUNNER_TEMP/game/Fifa23v1.0joined.nsp"
+          test -s "$RUNNER_TEMP/game/Fifa23v1.0_partjoined.nsp"
           test -s "$RUNNER_TEMP/game/Fifa23v1.0.3.nsp"
           du -h "$RUNNER_TEMP/game/"*
       - name: Build NSP extractor
@@ -59,7 +59,7 @@ jobs:
           printf '%s\n' "$KEYS" > "$RUNNER_TEMP/prod.keys"
           mkdir -p "$RUNNER_TEMP/survey"
           "$RUNNER_TEMP/nx_extract/nx_extract" "$RUNNER_TEMP/prod.keys" \
-            "$RUNNER_TEMP/game/Fifa23v1.0joined.nsp" \
+            "$RUNNER_TEMP/game/Fifa23v1.0_partjoined.nsp" \
             "$RUNNER_TEMP/game/Fifa23v1.0.3.nsp" \
             "$RUNNER_TEMP/survey" --manifest | tee "$RUNNER_TEMP/survey/extract.log"
           test -s "$RUNNER_TEMP/survey/romfs_manifest.tsv"
