@@ -7,10 +7,22 @@ cd "$1"
 # The owner's launcher and picture, and Thai words on the touch buttons
 cp "$here/launcher/Launcher.swift" "$here"/launcher/fifa23-*.webp dm/ios/Sources/
 git apply "$here/thai-buttons.patch"
+# Mods: folders of changed game files, read in place of the game's own
+cp "$here/mods/Mods.swift" dm/ios/Sources/
+sed -i.bak "s#f'{ios}/Sources/Launcher.swift'\]#f'{ios}/Sources/Mods.swift', &#" dm/ios/tools/compile_check.py
+grep -q Sources/Mods.swift dm/ios/tools/compile_check.py
 # iPhones before the A17 Pro have no BC textures: convert them on the GPU as they are uploaded
 cp "$here"/bc/bcx_gpu.[hm] dm/gfx/tex/
 python3 "$here/bc/embed.py" dm/gfx/tex/bcx_msl.inc "$here"/bc/bcx_tables.h "$here"/bc/bcx_core.h "$here"/bc/bcx_kernel.metal
 git apply "$here/bc/bc-textures.patch"
+# The game's own texture compression in the log: its options, and its blocks in the long-frame lines
+git apply "$here/gamebc/compress-log.patch"
+# Menus and replays, which the game holds at 30 fps, at 60 while the GPU has time (the launcher's frame rate setting at 60)
+cp "$here/fps/nvn_f60.h" dm/gfx/nvn/
+git apply "$here/fps/menus-60.patch"
+# Mods that hold only what they change in a large game file
+cp "$here/splice/splice.h" dm/host/
+git apply "$here/splice/splice.patch"
 # The game's memory in files when it does not fit iOS's limit for the app, and memory readings in Documents/memory.tsv
 cp "$here/ram/guest_file.h" dm/host/
 git apply "$here/ram/guest-files.patch"

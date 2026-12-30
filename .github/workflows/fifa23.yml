@@ -93,6 +93,15 @@ jobs:
       - name: BC texture converter, on the CPU and the GPU
         if: always()
         run: bash fifa23/bc/test.sh "$RUNNER_TEMP/bcx"
+      - name: The choice between 30 and 60 fps
+        if: always()
+        run: clang -Wall -Wextra -Werror fifa23/fps/test.c -o "$RUNNER_TEMP/fps_test" && "$RUNNER_TEMP/fps_test"
+      - name: Changed parts of game files
+        if: always()
+        run: clang -Wall -Wextra -Werror -fsanitize=address,undefined fifa23/splice/test.c -o "$RUNNER_TEMP/splice_test" && "$RUNNER_TEMP/splice_test"
+      - name: Mods
+        if: always()
+        run: bash fifa23/mods/test.sh
       - name: Game memory in files
         if: always()
         run: |
@@ -153,6 +162,15 @@ jobs:
           bash fifa23/join_parts.sh "$RUNNER_TEMP/game"
           (umask 077; printf '%s\n' "$KEYS" > "$RUNNER_TEMP/prod.keys")
           df -h /System/Volumes/Data
+      - name: Thai translation
+        if: env.READY == 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/thai-venv"; py="$RUNNER_TEMP/thai-venv/bin/python3"
+          "$py" -m pip install -q -r fifa23/thai/requirements.txt
+          "$py" -c 'import sys; sys.path.insert(0, sys.argv[1]); from resourcefs import build_library; build_library(sys.argv[2])' "$RUNNER_TEMP/tl/tools/nxrom" "$RUNNER_TEMP/nxrom.dylib"
+          "$py" fifa23/thai/pull.py "$RUNNER_TEMP/tl" "$RUNNER_TEMP/nxrom.dylib" "$RUNNER_TEMP/game/Fifa23v1.0_partjoined.nsp" "$RUNNER_TEMP/game/Fifa23v1.0.3.nsp" "$RUNNER_TEMP/prod.keys" "$RUNNER_TEMP/pulled"
+          "$py" fifa23/thai/make_mod.py "$RUNNER_TEMP/pulled" "$RUNNER_TEMP/thai" fifa23/thai/thai.csv
+          rm -rf "$RUNNER_TEMP/pulled"
       - name: Build
         if: env.READY == 'true'
         run: |
@@ -160,12 +178,18 @@ jobs:
           ./scripts/build-ios.sh --nsp-dir "$RUNNER_TEMP/game" --keys "$RUNNER_TEMP/prod.keys" --app-name "FIFA 23" --icon "$GITHUB_WORKSPACE/fifa23/launcher/icon.png" -j 3 --out "$RUNNER_TEMP/FIFA23.ipa" > "$RUNNER_TEMP/build.log" 2>&1 || failed=1
           grep -E '^\[[0-9:]{8}\] ' "$RUNNER_TEMP/build.log" | grep -vE '\] (base|update):|not a readable container' || true
           [ -z "${failed:-}" ] || { echo "::error::The build failed; its log is in the private release"; exit 1; }
+          # The Thai translation lies next to the game's language settings; it needs no Xcode step of its own
+          app=$(unzip -Z1 "$RUNNER_TEMP/FIFA23.ipa" | grep -m1 -oE '^Payload/[^/]+\.app/' || true)
+          mkdir -p "$RUNNER_TEMP/add/${app}dm"; mv "$RUNNER_TEMP/thai" "$RUNNER_TEMP/add/${app}dm/thai"
+          (cd "$RUNNER_TEMP/add" && zip -qr "$RUNNER_TEMP/FIFA23.ipa" Payload)
       - name: Send the app and log to the private release
         if: always() && env.READY == 'true'
         run: |
           rm -f "$RUNNER_TEMP/prod.keys"
           cd "$RUNNER_TEMP"; files=()
-          for f in FIFA23.ipa build.log; do [ -f "$f" ] && files+=("$f"); done
+          ipa="FIFA23-$GITHUB_RUN_NUMBER.ipa"   # the build number in the name tells the downloads apart
+          [ ! -f FIFA23.ipa ] || mv FIFA23.ipa "$ipa"
+          for f in "$ipa" build.log; do [ -f "$f" ] && files+=("$f"); done
           [ ${#files[@]} -gt 0 ] || exit 0
           gh release create "fifa23-build-$GITHUB_RUN_NUMBER-${{ matrix.mac }}" "${files[@]}" --repo "$RELEASE_REPO" --prerelease \
             --title "FIFA 23 build $GITHUB_RUN_NUMBER (${{ matrix.mac }})" --notes "For the owner's own use; not for sharing."

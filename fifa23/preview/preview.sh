@@ -27,7 +27,7 @@ for f in "$src/dm/ios/Sources/DmGamepad.m" "$here/main.m"; do
 done
 xcrun swiftc -target $target -sdk "$sdk" -swift-version 5 -parse-as-library -suppress-warnings -o "$app/Preview" \
   "$src"/dm/apple/{AboutTouchline,LauncherSettings,ResourceDiscovery}.swift "$src/gui/Sources/PackagingModel/Localization.swift" \
-  "$src"/dm/ios/Sources/{BundledResources,Launcher}.swift "$obj"/*.o -framework UIKit -framework GameController -framework CoreMotion
+  "$src"/dm/ios/Sources/{BundledResources,Mods,Launcher}.swift "$obj"/*.o -framework UIKit -framework GameController -framework CoreMotion
 codesign -s - -f "$app"
 
 shot() {   # device, name, then the app's settings
@@ -51,6 +51,10 @@ print(next(t["identifier"] for n in names for t in reversed(types) if t["name"].
   wait=25 shot "$dev" $kind-play SIMCTL_CHILD_DM_LAUNCHER_PAGE=play
   shot "$dev" $kind-set SIMCTL_CHILD_DM_LAUNCHER_PAGE=set
   wait=20 shot "$dev" $kind-files SIMCTL_CHILD_DM_LAUNCHER_PAGE=files SIMCTL_CHILD_PREVIEW_MISSING=1 SIMCTL_CHILD_DM_TITLE_ID=01001C8016B4E000
+  # two mods put where the app keeps them
+  mods=$(xcrun simctl get_app_container "$dev" $id data)/Documents/mods
+  mkdir -p "$mods/ภาษาไทย/data/loc" "$mods/ชุดแข่งใหม่"; head -c 3000000 /dev/zero > "$mods/ภาษาไทย/data/loc/locale.big"; head -c 9000000 /dev/zero | tee "$mods/ชุดแข่งใหม่/data1.big" > "$mods/ชุดแข่งใหม่/data1.bh"
+  shot "$dev" $kind-mods SIMCTL_CHILD_DM_LAUNCHER_PAGE=mods
   shot "$dev" $kind-donate SIMCTL_CHILD_DM_LAUNCHER_PAGE=donate
   shot "$dev" $kind-about SIMCTL_CHILD_DM_LAUNCHER_PAGE=about
   shot "$dev" $kind-buttons SIMCTL_CHILD_PREVIEW_PAD=1

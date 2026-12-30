@@ -108,6 +108,48 @@ private final class ResourceScan: ObservableObject {
     }
 }
 
+/// Thai as one of the game's languages: a translated language file in the app (fifa23/thai), which not every build has.
+private enum Thai {
+    static let code = "th-TH"
+    static let folder: String? = {
+        guard let path = Bundle.main.resourceURL?.appendingPathComponent("dm/thai").path, FileManager.default.fileExists(atPath: path + "/data/loc/locale.big.splice") else { return nil }
+        return path
+    }()
+    static func offer(_ s: Setting) -> Setting {
+        guard s.env == "DM_LANG", folder != nil, let options = s.options else { return s }
+        return Setting(env: s.env, kind: s.kind, label: s.label, note: s.note, def: s.def, options: [[code, "ไทย"]] + options, min: s.min, max: s.max, step: s.step,
+                       section: s.section, level: s.level, needs: s.needs, on: s.on, off: s.off)
+    }
+}
+
+/// The mods in Documents/mods (Mods.swift): what the page shows and changes.
+private final class ModList: ObservableObject {
+    static let store = ModStore(root: documents.appendingPathComponent("mods"))
+    @Published var mods = ModList.store.list()
+    @Published var busy = false
+    @Published var problem = ""
+
+    func change(_ work: @escaping () throws -> Void) {
+        busy = true; problem = ""
+        DispatchQueue.global(qos: .userInitiated).async {
+            var text = ""
+            do { try work() } catch { text = error.localizedDescription; fputs("[RED] launcher: mods: \(text)\n", stderr) }
+            let mods = Self.store.list()
+            DispatchQueue.main.async { self.mods = mods; self.problem = text; self.busy = false }
+        }
+    }
+
+    /// Before the game starts: the mods that are on, unless an env file names its own. The Thai the app came with stands in for the game's English, below every mod.
+    static func apply() {
+        let kept = (ProcessInfo.processInfo.environment["DM_ENV_FILE_KEYS"] ?? "").split(separator: " ")
+        var thai: String?
+        if let folder = Thai.folder, ProcessInfo.processInfo.environment["DM_LANG"] == Thai.code { setenv("DM_LANG", "en-US", 1); thai = folder }
+        guard !kept.contains("DM_ROMFS_OVERLAY") else { return }
+        let roots = [store.overlay, thai].compactMap { $0 }.joined(separator: ":")
+        if !roots.isEmpty { setenv("DM_ROMFS_OVERLAY", roots, 1); fputs("launcher: mods \(roots)\n", stderr) } else { unsetenv("DM_ROMFS_OVERLAY") }
+    }
+}
+
 private func info(_ key: String) -> Any? { Bundle.main.object(forInfoDictionaryKey: key) }
 
 /// The embedded-mode answer, computed once (a file-scope `let` initializes lazily) and logged so a player's log.txt
@@ -157,7 +199,7 @@ private let optionNames: [String: String] = [
 ]
 private let groupNames = ["Game": "ภาพและเกม", "Controls": "การควบคุม", "Performance": "ประสิทธิภาพ"]
 
-private enum Page: String { case play, files, set, donate, about }
+private enum Page: String { case play, files, mods, set, donate, about }
 
 // MARK: - Settings
 
@@ -274,6 +316,9 @@ private struct LauncherView: View {
     @StateObject private var resources = ResourceScan()
     @StateObject private var picture = SupportPicture()
     @State private var picking = false
+    @StateObject private var mods = ModList()
+    @State private var pickingMod = false
+    @State private var deleting: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var ready: Bool { resources.external ? resources.ready : bundledProblem == nil }
@@ -376,7 +421,7 @@ private struct LauncherView: View {
                 .background(Look.mint, in: .capsule).contentShape(.capsule)
                 .shadow(color: Look.navy.opacity(0.5), radius: 20, y: 12)
             }
-            .buttonStyle(.plain).disabled(resources.busy)
+            .buttonStyle(.plain).disabled(resources.busy || mods.busy)
             HStack(spacing: 10) {
                 Button { show(.donate) } label: { pill("สนับสนุน", "heart", phone) }.buttonStyle(.plain)
                 Link(destination: contactPage) { pill("ติดต่อสอบถาม", "message", phone) }.buttonStyle(.plain)
@@ -403,7 +448,7 @@ private struct LauncherView: View {
 
     private func tabs(_ phone: Bool) -> some View {
         HStack(spacing: 2) {
-            tab(.play, "เล่น", "soccerball", phone); tab(.files, "ไฟล์เกม", "folder", phone); tab(.set, "ตั้งค่า", "slider.horizontal.3", phone)
+            tab(.play, "เล่น", "soccerball", phone); tab(.files, "ไฟล์เกม", "folder", phone); tab(.mods, "มอด", "puzzlepiece.extension", phone); tab(.set, "ตั้งค่า", "slider.horizontal.3", phone)
         }
         .padding(4).glassEffect(.regular.tint(Look.glass), in: .capsule)
     }
@@ -433,6 +478,7 @@ private struct LauncherView: View {
         VStack(alignment: .leading, spacing: phone ? 10 : 14) {
             switch page {
             case .files: files(phone)
+            case .mods: modPage(phone)
             case .set: settings(phone)
             case .donate: donate(phone)
             case .about: about(phone)
@@ -512,6 +558,53 @@ private struct LauncherView: View {
         } else {
             Text(bundledProblem == nil ? "ไฟล์เกมอยู่ในแอปแล้ว" : "ไฟล์ในแอปไม่ครบ ให้ติดตั้งแอปใหม่").foregroundStyle(Look.soft)
         }
+    }
+
+    @ViewBuilder private func modPage(_ phone: Bool) -> some View {
+        if !phone { heading("มอด", phone) }
+        if mods.mods.isEmpty {
+            Text("ยังไม่มีมอด").foregroundStyle(Look.soft).frame(maxWidth: .infinity, minHeight: 56).background(Look.row, in: .rect(cornerRadius: phone ? 20 : 24))
+        } else {
+            box(phone) {
+                ForEach(Array(mods.mods.enumerated()), id: \.element.id) { i, mod in
+                    if i > 0 { line }
+                    modRow(mod, first: i == 0)
+                }
+            }.disabled(mods.busy)
+        }
+        Button { pickingMod = true } label: {
+            HStack(spacing: 10) {
+                if mods.busy { ProgressView().tint(Look.navy) } else { Image(systemName: "plus") }
+                Text(mods.busy ? "กำลังทำงาน…" : "เพิ่มมอด")
+            }
+            .font(.body.weight(.semibold)).foregroundStyle(Look.navy)
+            .frame(maxWidth: .infinity, minHeight: phone ? 46 : 54).background(Look.mint, in: .capsule).contentShape(.capsule)
+        }.buttonStyle(.plain).disabled(mods.busy)
+            .fileImporter(isPresented: $pickingMod, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true) { result in
+                if case .success(let urls) = result, !urls.isEmpty { mods.change { _ = try ModList.store.add(urls) } }
+            }
+            .confirmationDialog("ลบมอดนี้ออกจากแอป", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { name in
+                Button("ลบ \(name)", role: .destructive) { mods.change { try ModList.store.remove(name) } }
+            }
+        if !mods.problem.isEmpty { Text(mods.problem).font(.subheadline).foregroundStyle(Look.pink) }
+        Text("เลือกไฟล์ .zip โฟลเดอร์ หรือไฟล์ .big ของ FIFA 23 บน Switch แอปเก็บสำเนาไว้และไม่แก้ไฟล์เกมเดิม ปิดมอดแล้วเกมกลับเป็นปกติ").font(.subheadline).foregroundStyle(Look.soft)
+        if mods.mods.count > 1 { Text("ถ้ามอดแก้ไฟล์เดียวกัน เกมใช้ของตัวที่อยู่บนกว่า").font(.subheadline).foregroundStyle(Look.soft) }
+    }
+
+    private func modRow(_ mod: Mod, first: Bool) -> some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(mod.name).font(.body.weight(.medium)).lineLimit(1)
+                Text("\(mod.files) ไฟล์ · " + ByteCountFormatter.string(fromByteCount: mod.size, countStyle: .file)).font(.footnote).foregroundStyle(Look.soft)
+            }
+            Spacer(minLength: 8)
+            Menu {
+                if !first { Button("ย้ายขึ้นบนสุด", systemImage: "arrow.up.to.line") { mods.change { ModList.store.first(mod.name) } } }
+                Button("ลบ", systemImage: "trash", role: .destructive) { deleting = mod.name }
+            } label: { Image(systemName: "ellipsis").font(.body.weight(.semibold)).foregroundStyle(Look.text).frame(width: 44, height: 44).contentShape(.rect) }
+                .buttonStyle(.plain).accessibilityLabel("ตัวเลือกของ \(mod.name)")
+            Toggle(mod.name, isOn: Binding(get: { mod.on }, set: { on in mods.change { ModList.store.set(mod.name, on: on) } })).labelsHidden().tint(Look.toggle)
+        }.frame(minHeight: 62)
     }
 
     private func smallButton(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
@@ -640,12 +733,13 @@ public func dmShowLauncher(_ viewController: UnsafeMutableRawPointer, _ done: @c
     guard let url = Bundle.main.resourceURL?.appendingPathComponent("dm/launcher.json"), let data = try? Data(contentsOf: url) else { return false }
     guard let file = try? JSONDecoder().decode(SettingsFile.self, from: data), !file.settings.isEmpty else { fputs("[RED] launcher: dm/launcher.json cannot be read; starting the game\n", stderr); return false }
     let parent = Unmanaged<UIViewController>.fromOpaque(viewController).takeUnretainedValue()
-    let model = LauncherModel(file.settings + [padLabels])
+    let model = LauncherModel(file.settings.map(Thai.offer) + [padLabels])
     var host: UIViewController?
     let view = LauncherView(m: model) {
         guard let h = host else { return }
         host = nil
         model.apply()
+        ModList.apply()
         h.dismiss(animated: false) { done() }
     }
     let h = UIHostingController(rootView: view)

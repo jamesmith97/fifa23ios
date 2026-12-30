@@ -1,0 +1,42 @@
+diff --git a/dm/gfx/nvn/hle_nvn.c b/dm/gfx/nvn/hle_nvn.c
+index 87f682e..e8bc823 100644
+--- a/dm/gfx/nvn/hle_nvn.c
++++ b/dm/gfx/nvn/hle_nvn.c
+@@ -1532,7 +1532,18 @@ static nvn_fstep g_fs;   // present thread only
+ static nvn_fgpu g_fg;   // the GPU time at kmin and at the current hold (nvn_fstep_gpu_slowed)
+ static _Atomic int g_fs_k;   // the hold presentation follows (0 = not decided yet)
+ // The display link runs at 30 Hz at a 30 cap, except while the game fixes its own step at 1 (BotW's VFR override)
+-int nvn_game_fps(void) { int c = fps_step_cap(); if (c) return c == 30 && atomic_load(&g_fs_k) == 1 && fstep_on() ? 60 : c; uint64_t s = atomic_load(&g_itv2_since); return g_hz > 0 && !g_display_mode && s && now_ns() - s >= 1000000000ull ? 30 : 60; }
++// FIFA 23 asks for present interval 2 (30 fps) in its menus with players in them, replays and close-ups, and 1 in a match. With the launcher's frame rate at 60 those scenes are shown at 1
++// while the GPU has time for it. A second of light frames raises the rate; frames that do not fit lower it again, for longer each time, so that a heavy scene stays at an even 30
++static _Atomic int g_f60_up;   // 1: the game's interval 2 is presented at 1
++static int f60_want(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_FPS_TARGET"); v = !fps_step_cap() && e && !strcmp(e, "60"); if (v) LOG("[nvn] scenes the game holds at 30 fps run at 60 while the GPU has time (DM_FPS_TARGET=60)"); } return v; }
++#include "nvn_f60.h"
++static void f60_frame(int itv, double gpu, double frame) {   // the present thread, once a frame: the interval the game asks for, the last GPU time known and this frame's length in ms
++    static f60_t st; if (!f60_want()) return;
++    int was = st.up, up = f60_step(&st, itv, gpu, frame);
++    atomic_store(&g_f60_up, up);
++    static int n; if (up != was && n < 60) { n++; LOG("[nvn] frame %llu: a scene the game holds at %d fps now runs at %d (GPU %.1f ms)", (unsigned long long)g_frame, 60 / (itv > 1 ? itv : 1), up ? 60 : 30, gpu); }
++}
++int nvn_game_fps(void) { int c = fps_step_cap(); if (c) return c == 30 && atomic_load(&g_fs_k) == 1 && fstep_on() ? 60 : c; uint64_t s = atomic_load(&g_itv2_since); return g_hz > 0 && !g_display_mode && !atomic_load(&g_f60_up) && s && now_ns() - s >= 1000000000ull ? 30 : 60; }
+ static void present_cfg(const win_t *o) {
+     if (g_hz >= 0) return;
+     // The interval mode comes from the game profile (present_interval, default game): whether frames follow the present interval the game sets depends on whether the game's logic counts frames, which differs per game. Environment variables override it, and can override the fixed 60 Hz.
+@@ -1547,7 +1558,7 @@ static void present_cfg(const win_t *o) {
+     LOG("[nvn] present tick %d Hz, interval mode %s (%s; present interval set by the game %d; %s)", g_hz, g_display_mode ? "display (one frame per tick, a cut)" : "game (original semantics)",
+         m ? "DM_PRESENT_INTERVAL" : "game profile present_interval", o->interval, scr > 0 ? "window, fixed 60 Hz" : "no window, fixed 60 Hz");
+ }
+-static int present_itv(const win_t *o) { int c = fps_step_cap(), k = atomic_load(&g_fs_k); return c ? (k && fstep_on() ? k : 60 / c) : g_display_mode ? 1 : o->interval > 0 ? o->interval : 1; }   // vsyncs per frame that presentation follows
++static int present_itv(const win_t *o) { int c = fps_step_cap(), k = atomic_load(&g_fs_k); return c ? (k && fstep_on() ? k : 60 / c) : g_display_mode || (o->interval == 2 && atomic_load(&g_f60_up)) ? 1 : o->interval > 0 ? o->interval : 1; }   // vsyncs per frame that presentation follows
+ static uint64_t present_period(const win_t *o) {
+     present_cfg(o);
+     int was = atomic_load(&g_game_itv), want = o->interval > 0 ? o->interval : 1;
+@@ -1741,7 +1752,7 @@ NVN(nvnQueuePresentTexture, void, NVNqueue *q, NVNwindow *w, int idx) {
+         trow(f, "@sub_wall_ms", atomic_exchange(&g_sub_wall_ns, 0) / 1e6); trow(f, "@sub_cpu_ms", atomic_exchange(&g_sub_cpu_ns, 0) / 1e6); trow(f, "@sub_instr", (double)atomic_exchange(&g_sub_instr, 0));
+     } else atomic_store(&g_nvn_ns, 0);
+     g_acq_wait_ns = g_pq_wait_ns = 0;
+-    if (f >= 8) { double g = mtl_gpu_ms(f - 8); if (g >= 0) { tpush(3, g); trow(f - 8, "@gpu_ms", g); g_hr[g_hn++ % HRN] = g; }   // GPU time is taken 8 frames late (already completed)
++    if (f >= 8) { double g = mtl_gpu_ms(f - 8); if (g >= 0) { f60_frame(o->interval, g, g_lf[(f - 8) % LFN].fr); tpush(3, g); trow(f - 8, "@gpu_ms", g); g_hr[g_hn++ % HRN] = g; }   // GPU time is taken 8 frames late (already completed)
+         { lf_rec *r = &g_lf[(f - 8) % LFN];   // long-frame log (on by default, DM_LONGFRAME=0 turns it off): a line is printed only when the whole frame > 20 ms or GPU > 16.7 ms, and it is clearly above recent conditions
+           static int on = -1; if (on < 0) { const char *e = getenv("DM_LONGFRAME"); on = !(e && !strcmp(e, "0")); }
+           // "Long" is relative to recent conditions: when running steadily at 30 fps (menus / windowless host) or under sustained overload, every frame is > 20 ms; those are not long frames and must not flood the log - a frame has to be 40% above the sliding mean of the last 16 frames to count
