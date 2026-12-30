@@ -7,6 +7,10 @@ cd "$1"
 # The owner's launcher and picture, and Thai words on the touch buttons
 cp "$here/launcher/Launcher.swift" "$here"/launcher/fifa23-*.webp dm/ios/Sources/
 git apply "$here/thai-buttons.patch"
+# Mods: folders of changed game files, read in place of the game's own
+cp "$here/mods/Mods.swift" dm/ios/Sources/
+sed -i.bak "s#f'{ios}/Sources/Launcher.swift'\]#f'{ios}/Sources/Mods.swift', &#" dm/ios/tools/compile_check.py
+grep -q Sources/Mods.swift dm/ios/tools/compile_check.py
 # iPhones before the A17 Pro have no BC textures: convert them on the GPU as they are uploaded
 cp "$here"/bc/bcx_gpu.[hm] dm/gfx/tex/
 python3 "$here/bc/embed.py" dm/gfx/tex/bcx_msl.inc "$here"/bc/bcx_tables.h "$here"/bc/bcx_core.h "$here"/bc/bcx_kernel.metal

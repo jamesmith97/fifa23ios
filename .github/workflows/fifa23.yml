@@ -96,6 +96,9 @@ jobs:
       - name: The choice between 30 and 60 fps
         if: always()
         run: clang -Wall -Wextra -Werror fifa23/fps/test.c -o "$RUNNER_TEMP/fps_test" && "$RUNNER_TEMP/fps_test"
+      - name: Mods
+        if: always()
+        run: bash fifa23/mods/test.sh
       - name: Game memory in files
         if: always()
         run: |
