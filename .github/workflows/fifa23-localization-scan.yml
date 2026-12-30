@@ -72,7 +72,62 @@ jobs:
           print("First 32 entries:")
           for row in rows[:32]: print(row)
           PY
-          rm -f "$RUNNER_TEMP/prod.keys"
+      - name: Extract only language and UI resource candidates
+        env:
+          KEYS: ${{ secrets.FIFA23_PROD_KEYS }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/localization/files"
+          python3 - <<'PY'
+          import os, sys, shutil
+          from pathlib import Path
+          sys.path.insert(0, str(Path("touchline23/tools/nxrom").resolve()))
+          from resourcefs import ResourceFS, build_library
+          root = Path(os.environ["RUNNER_TEMP"])
+          game = root / "game"
+          out = root / "localization/files"
+          keys = root / "prod.keys"
+          keys.write_text(os.environ["KEYS"] + "\n")
+          lib = build_library(root / "nxrom.dylib")
+          selected = [
+              "data/loc/locale.big",
+              "data0.big", "data0.bh",
+              "itembgs.big", "itembgs.bh",
+              "patch.big", "patch.bh",
+              "memoryfw.ini",
+              "eng_us_2.bh", "fre_fr.bh", "ger_de.bh",
+              "ita_it.bh", "jpn_jp.bh", "spa_es.bh", "spa_mx.bh",
+              "chs_cn.bh", "hun_hu.bh",
+          ]
+          with ResourceFS(lib, base=game/"Fifa23v1.0_partjoined.nsp",
+                          update=game/"Fifa23v1.0.3.nsp", keys=keys,
+                          title=int("01001C8016B4E000",16)) as fs:
+              for name in selected:
+                  try:
+                      entry = fs.stat(name)
+                  except OSError:
+                      print(f"[skip] not present: {name}")
+                      continue
+                  target = out / name.lstrip("/")
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  with fs.open(name, buffering=0) as src, target.open("wb") as dst:
+                      shutil.copyfileobj(src, dst, 1024*1024)
+                  if target.stat().st_size != entry.size:
+                      raise RuntimeError(f"size mismatch: {name}")
+                  print(f"[ok] {name} {entry.size}")
+          if not (out/"data/loc/locale.big").is_file():
+              raise RuntimeError("required locale.big was not extracted")
+          keys.unlink(missing_ok=True)
+          PY
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/localization/files" "$RUNNER_TEMP/fifa23-thai-localization-source.zip"
+          ls -lh "$RUNNER_TEMP/fifa23-thai-localization-source.zip"
+      - name: Upload localization source files
+        uses: actions/upload-artifact@v4
+        with:
+          name: fifa23-thai-localization-source
+          path: ${{ runner.temp }}/fifa23-thai-localization-source.zip
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload localization survey manifest
         uses: actions/upload-artifact@v4
         with:
