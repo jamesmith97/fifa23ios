@@ -1,0 +1,83 @@
+name: FIFA23 localization resource survey
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/fifa23-localization-scan.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fifa23-localization-scan
+  cancel-in-progress: false
+jobs:
+  survey:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Checkout Touchline23 extractor
+        uses: actions/checkout@v4
+        with:
+          repository: ohxiaoguang/touchline23
+          ref: 229be41
+          path: touchline23
+      - name: Checkout private game-file access helper
+        uses: actions/checkout@v4
+        with:
+          repository: jamesmith97/fifa23ios
+          ref: main
+          path: fifa23ios
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Download owner-provided game files
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "::error::RELEASE_TOKEN is not configured"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/game"
+          gh release download game-files-fifa23 --repo jamesmith97/fifa23build --dir "$RUNNER_TEMP/game" \
+            --pattern 'Fifa23v1.0_part*.bcut' --pattern 'Fifa23v1.0.3.nsp'
+          bash fifa23ios/fifa23/join_parts.sh "$RUNNER_TEMP/game"
+          test -s "$RUNNER_TEMP/game/Fifa23v1.0joined.nsp"
+          test -s "$RUNNER_TEMP/game/Fifa23v1.0.3.nsp"
+          du -h "$RUNNER_TEMP/game/"*
+      - name: Build NSP extractor
+        run: |
+          set -euo pipefail
+          dotnet build touchline23/dm/tools/nx_extract -c Release -o "$RUNNER_TEMP/nx_extract" --nologo
+          test -s "$RUNNER_TEMP/nx_extract/nx_extract"
+      - name: Survey RomFS without extracting copyrighted game data
+        env:
+          KEYS: ${{ secrets.FIFA23_PROD_KEYS }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYS" || { echo "::error::FIFA23_PROD_KEYS is not configured"; exit 1; }
+          umask 077
+          printf '%s\n' "$KEYS" > "$RUNNER_TEMP/prod.keys"
+          mkdir -p "$RUNNER_TEMP/survey"
+          "$RUNNER_TEMP/nx_extract/nx_extract" "$RUNNER_TEMP/prod.keys" \
+            "$RUNNER_TEMP/game/Fifa23v1.0joined.nsp" \
+            "$RUNNER_TEMP/game/Fifa23v1.0.3.nsp" \
+            "$RUNNER_TEMP/survey" --manifest | tee "$RUNNER_TEMP/survey/extract.log"
+          test -s "$RUNNER_TEMP/survey/romfs_manifest.tsv"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("'"$RUNNER_TEMP"'/survey/romfs_manifest.tsv")
+          rows = [x for x in p.read_text(errors="replace").splitlines() if x and not x.startswith("#")]
+          print(f"RomFS manifest: {len(rows)} entries")
+          print("First 32 entries:")
+          for row in rows[:32]: print(row)
+          PY
+          rm -f "$RUNNER_TEMP/prod.keys"
+      - name: Upload localization survey manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: fifa23-romfs-localization-survey
+          path: |
+            ${{ runner.temp }}/survey/romfs_manifest.tsv
+            ${{ runner.temp }}/survey/extract.log
+          if-no-files-found: error
+          retention-days: 7
