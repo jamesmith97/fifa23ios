@@ -238,7 +238,8 @@ private struct ThaiSettingRow: View {
                     .font(.subheadline.weight(.medium)).foregroundStyle(Look.text)
                     .padding(.horizontal, 14).frame(minHeight: 36).background(Color.white.opacity(0.16), in: .capsule).contentShape(.capsule)
                 }
-                .buttonStyle(.plain).accessibilityLabel(name)
+                .buttonStyle(.plain).fixedSize().accessibilityLabel(name)
+                .id(value)   // a menu keeps the width of the word it opened with: a new one for each choice, or a shorter word hangs over the edge
             }
         case "range":
             let number = Binding<Double>(get: { Double(value) ?? 1 }, set: { m.set(s, String(format: "%.2f", $0)) })
