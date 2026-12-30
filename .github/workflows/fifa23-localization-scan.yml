@@ -63,9 +63,10 @@ jobs:
             "$RUNNER_TEMP/game/Fifa23v1.0.3.nsp" \
             "$RUNNER_TEMP/survey" --manifest | tee "$RUNNER_TEMP/survey/extract.log"
           test -s "$RUNNER_TEMP/survey/romfs_manifest.tsv"
-          python3 - <<'PY'
+          P="$RUNNER_TEMP/survey/romfs_manifest.tsv" python3 - <<'PY'
+          import os
           from pathlib import Path
-          p = Path("'"$RUNNER_TEMP"'/survey/romfs_manifest.tsv")
+          p = Path(os.environ["P"])
           rows = [x for x in p.read_text(errors="replace").splitlines() if x and not x.startswith("#")]
           print(f"RomFS manifest: {len(rows)} entries")
           print("First 32 entries:")
