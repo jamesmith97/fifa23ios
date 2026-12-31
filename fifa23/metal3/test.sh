@@ -13,7 +13,7 @@ for t in $tests; do
   for enc in 0 1; do
     DM_NVN_ENC_THREAD=$enc perl -e 'alarm 300; exec @ARGV' "./$t" > "$t.$enc.log" 2>&1; r=$?
     echo "== $t (encode thread $enc): $([ $r = 0 ] && echo ok || echo "FAILED $r")"
-    [ $r = 0 ] || { bad=1; grep -vE '^\[dm\].*(memory|TBDR)' "$t.$enc.log" | tail -${LINES_EACH:-25} | cut -c1-400; }
+    [ $r = 0 ] || { bad=1; grep -vE '^\[dm\].*(memory|TBDR)' "$t.$enc.log" | grep -vE '^\[dm\] *(\*x|x[0-9]| *0x)|^\[dm\]   ' | tail -40 | cut -c1-900; }
   done
 done
 exit $bad
