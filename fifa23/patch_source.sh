@@ -45,6 +45,9 @@ git apply "$here/framegen/framegen.patch"
 # iPhone 11: the drawing layer over Metal 3, for GPUs without Metal 4
 cp "$here/metal3/metal3.h" dm/gfx/nvn/
 git apply "$here/metal3/metal3.patch"
+# The game on a TV over its whole screen, and each controller a player of its own
+cp "$here/tv/pes_tv.h" dm/ios/Sources/
+git apply "$here/tv/tv.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
         NSPhotoLibraryAddUsageDescription: "บันทึกรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
 grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml

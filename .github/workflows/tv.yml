@@ -1,0 +1,29 @@
+name: FIFA23 TV
+# The TV part of the app in a simulator with an external display. No game files are used here
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['fifa23/tv/**', '.github/workflows/tv.yml']
+permissions:
+  contents: read
+concurrency:
+  group: tv-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, xcode-27]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: bash fifa23/tv/test/test.sh "$RUNNER_TEMP/tv"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tv-${{ matrix.mac }}
+          path: ${{ runner.temp }}/tv
+          retention-days: 3

@@ -12,6 +12,8 @@ bool dm_show_launcher(void *view_controller, void (*done)(void));
 UIView *dm_gamepad_view(CGRect frame);
 static uint64_t g_buttons; static int32_t g_lx;
 void dm_input_set(uint64_t b, int32_t lx, int32_t ly, int32_t rx, int32_t ry) { g_buttons = b; g_lx = lx; }
+void dm_pad_set_player(int p, uint64_t b, int32_t lx, int32_t ly, int32_t rx, int32_t ry) {}
+void dm_pad_players(uint32_t mask) {}
 void dm_touch_set(const dm_touch *t, int n) {}
 void dm_haptics_apple_controller(int player, GCController *controller) {}
 // The container reader: the preview has no game files, so none of these is reached

@@ -196,9 +196,10 @@ private let settingNames: [String: String] = [
     "DM_PAD_LABELS": "คำแปลไทยบนปุ่ม",
     "DM_PIC_LOOK": "โทนภาพ", "DM_PIC_BRIGHT": "ความสว่าง", "DM_PIC_CONTRAST": "คอนทราสต์", "DM_PIC_COLOUR": "ความสดของสี",
     "DM_PIC_WARM": "โทนเย็น/อุ่น", "DM_PIC_SHARP": "ความคม", "DM_ANISO": "ความชัดพื้นสนามไกล ๆ", "DM_GEAR": "ปุ่มฟันเฟืองขณะเล่น",
-    "DM_FRAMEGEN": "เสริมเฟรมในรีเพลย์/คัตซีนให้ลื่น",
+    "DM_TV": "เมื่อต่อทีวี", "DM_FRAMEGEN": "เสริมเฟรมในรีเพลย์/คัตซีนให้ลื่น",
 ]
 private let optionNames: [String: String] = [
+    "Mirror": "สะท้อนจอ", "Smooth": "ลื่น", "Low lag": "หน่วงต่ำ",
     "Game default": "ตามเกม", "30 fps": "30", "60 fps": "60", "Docked": "ต่อทีวี", "Handheld": "พกพา",
     "Standard": "ปกติ", "Fit": "พอดีจอ", "Fill": "เต็มจอ", "Stretch": "ยืดเต็มจอ",
     "Natural": "ธรรมชาติ", "Vivid": "สดใส", "Extra vivid": "สดจัด", "Custom": "กำหนดเอง",
@@ -218,7 +219,7 @@ private extension LauncherModel {
     var groups: [SettingGroup] {
         var out = ["Picture", "Game", "Controls", "Performance"].map { SettingGroup(id: $0, rows: []) }
         for s in settings where shown(s) {
-            let picture = s.env.hasPrefix("DM_PIC") || ["DM_PRESENT_UPSCALE", "DM_ANISO", "DM_FRAMEGEN"].contains(s.env)
+            let picture = s.env.hasPrefix("DM_PIC") || ["DM_PRESENT_UPSCALE", "DM_ANISO", "DM_FRAMEGEN", "DM_TV"].contains(s.env)
             out[picture ? 0 : out.firstIndex { $0.id == (s.section ?? "Controls") } ?? 1].rows.append(s)
         }
         return out.filter { !$0.rows.isEmpty }
