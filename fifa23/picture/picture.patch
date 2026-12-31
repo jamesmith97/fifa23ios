@@ -20,7 +20,7 @@ index b950743..34464f6 100644
  DM_TOUCH_HAPTICS	toggle	-	1	platform:ios	Controls	Touch feedback
  DM_RUMBLE	toggle	-	1	always	Controls	Game rumble		level=basic
 diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
-index 5dfe6dc..070a89c 100644
+index 5dfe6dc..bcb894e 100644
 --- a/dm/gfx/nvn/nvn_mtl.m
 +++ b/dm/gfx/nvn/nvn_mtl.m
 @@ -28,6 +28,8 @@
@@ -51,20 +51,21 @@ index 5dfe6dc..070a89c 100644
      if (p.cmp_mode) d.compareFunction = (MTLCompareFunction)(p.cmp_func - 1);
      // Reduction (NVN 1 min / 2 max): the minimum or maximum of the texels a filtered sample covers, per channel (Metal 26). Pokémon Legends: Z-A builds its depth pyramid with a min sampler
      // (151607c7a92386cc reads the level above at an explicit LOD) and tests occlusion boxes against it; averaged, the pyramid is nearer than the scene at depth edges. Metal ignores the reduction
-@@ -8294,11 +8299,7 @@ static void td_dump(void) {
-     mtl_finish_gpu();
-     static id<MTLRenderPipelineState> ps; static id<MTLSamplerState> sp;
-     if (!ps) {
+@@ -8423,12 +8428,7 @@ static CAMetalLayer *g_present_layer_resident;
+ void mtl_present_test_stall(uint64_t ns) { g_present_stall_ns = ns; }
+ static void present_pipeline(MTLPixelFormat format) {
+     if (!g_blit_pso || g_blit_fmt != format) {
 -        static const char *src_msl =
 -            "#include <metal_stdlib>\nusing namespace metal;\n"
 -            "struct V { float4 p [[position]]; float2 uv; };\n"
 -            "vertex V vs(uint id [[vertex_id]]) { float2 uv = float2((id << 1) & 2, id & 2); V o; o.p = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); o.uv = uv; return o; }\n"
--            "fragment float4 fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]]) { float4 c = t.sample(s, in.uv); return float4(c.rgb, 1); }\n";
+-            "struct Crop { float4 rect; float4 edge; };\n"
+-            "fragment float4 fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Crop& c [[buffer(0)]]) { return t.sample(s, clamp(in.uv * c.rect.zw + c.rect.xy, c.edge.xy, c.edge.zw)); }\n";
 +        static const char *src_msl = PIC_MSL;   // the player's picture settings (pes_picture.h)
-         NSError *e = nil; id<MTLLibrary> lib = [g_dev newLibraryWithSource:@(src_msl) options:nil error:&e];
-         MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
-         d.vertexFunction = [lib newFunctionWithName:@"vs"]; d.fragmentFunction = [lib newFunctionWithName:@"fs"];
-@@ -8477,7 +8478,7 @@ static int present_encode(id<MTLCommandBuffer> cb, id<MTLTexture> src, id<MTLTex
+         NSError *e = nil;
+         id<MTLLibrary> lib = [g_dev newLibraryWithSource:@(src_msl) options:nil error:&e];
+         if (!lib) MDIE("present shader compile failed %s", e.localizedDescription.UTF8String);
+@@ -8477,7 +8477,7 @@ static int present_encode(id<MTLCommandBuffer> cb, id<MTLTexture> src, id<MTLTex
      // when the ratio difference is < 1% (the remainder from the game width being a multiple of 8 in the full-screen setup, e.g. 1952x900 versus 2868x1320 differs by 0.17%) fill directly, leaving no few-pixel border
      double dw = dst.width, dh = dst.height, s = fmin(dw / cw, dh / ch);
      MTLViewport vp = {floor((dw - cw * s) / 2), floor((dh - ch * s) / 2), round(cw * s), round(ch * s), 0, 1};
@@ -73,7 +74,7 @@ index 5dfe6dc..070a89c 100644
      int full = vp.originX == 0 && vp.originY == 0 && vp.width == dw && vp.height == dh;
      static double last_vp[4];   // Log one line when the viewport changes (used by the real-device screen-level acceptance screen_check.py to check the aspect ratio)
      if (memcmp(last_vp, &vp, sizeof last_vp)) { memcpy(last_vp, &vp, sizeof last_vp);
-@@ -8488,9 +8489,10 @@ static int present_encode(id<MTLCommandBuffer> cb, id<MTLTexture> src, id<MTLTex
+@@ -8488,9 +8488,10 @@ static int present_encode(id<MTLCommandBuffer> cb, id<MTLTexture> src, id<MTLTex
      id<MTLRenderCommandEncoder> en = [cb renderCommandEncoderWithDescriptor:rp];
      [en setViewport:vp];
      [en setRenderPipelineState:g_blit_pso]; [en setFragmentTexture:present_raw_src(src) atIndex:0]; [en setFragmentSamplerState:g_blit_samp atIndex:0];
@@ -85,7 +86,7 @@ index 5dfe6dc..070a89c 100644
      [en setFragmentBytes:uv length:sizeof uv atIndex:0];
      [en drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
      [en endEncoding];
-@@ -8506,12 +8508,16 @@ typedef struct { id<MTL4FXSpatialScaler> sc; id<MTLTexture> in, out; uint64_t ma
+@@ -8506,12 +8507,16 @@ typedef struct { id<MTL4FXSpatialScaler> sc; id<MTLTexture> in, out; uint64_t ma
  static fx_state g_fx_present;   // only the present thread encodes or replaces the scaler
  static id<MTL4Compiler> g_fx_comp;
  static int g_fx_mode = -1;   // 1 = metalfx, 0 = off
@@ -103,7 +104,7 @@ index 5dfe6dc..070a89c 100644
      if (v && !(g_q4 && [MTLFXSpatialScalerDescriptor supportsMetal4FX:g_dev])) { MLOG("present upscaling: this GPU has no Metal 4 MetalFX spatial scaler; the present scales bilinearly"); v = 0; }
      MLOG("present upscaling (DM_PRESENT_UPSCALE): %s", v ? "metalfx, MetalFX's spatial scaler where the picture is shown larger than the game renders it" : "off, bilinear");
      return g_fx_mode = v;
-@@ -8575,7 +8581,7 @@ static int present_encode_m4(id<MTL4CommandBuffer> cb, id<MTLTexture> src, id<MT
+@@ -8575,7 +8580,7 @@ static int present_encode_m4(id<MTL4CommandBuffer> cb, id<MTLTexture> src, id<MT
      present_pipeline(dst.pixelFormat);
      double dw = dst.width, dh = dst.height, s = fmin(dw / cw, dh / ch);
      MTLViewport vp = {floor((dw - cw * s) / 2), floor((dh - ch * s) / 2), round(cw * s), round(ch * s), 0, 1};
@@ -112,7 +113,7 @@ index 5dfe6dc..070a89c 100644
      int full = vp.originX == 0 && vp.originY == 0 && vp.width == dw && vp.height == dh;
      const NSUInteger r0[4] = {cx, cy, cw, ch};
      id<MTLTexture> tex = present_raw_src(src), up = fx_encode(&g_fx_present, cb, tex, r0, vp, dst.pixelFormat, 1);
-@@ -8595,6 +8601,7 @@ static int present_encode_m4(id<MTL4CommandBuffer> cb, id<MTLTexture> src, id<MT
+@@ -8595,6 +8600,7 @@ static int present_encode_m4(id<MTL4CommandBuffer> cb, id<MTLTexture> src, id<MT
      uv[0] = (float)cx / tex.width; uv[1] = (float)cy / tex.height; uv[2] = (float)cw / tex.width; uv[3] = (float)ch / tex.height;
      uv[4] = (cx + 0.5f) / tex.width; uv[5] = (cy + 0.5f) / tex.height; uv[6] = (cx + cw - 0.5f) / tex.width; uv[7] = (cy + ch - 0.5f) / tex.height;
      if (atomic_load_explicit(&g_origin_ll, memory_order_relaxed)) { uv[1] += uv[3]; uv[3] = -uv[3]; }   // lower-left origin: the window image is stored bottom-up

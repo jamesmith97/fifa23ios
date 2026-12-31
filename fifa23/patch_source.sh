@@ -38,6 +38,8 @@ git apply "$here/hud/hud.patch"
 # The player's picture settings, and the settings that change while the game runs (the gear)
 cp "$here/picture/pes_picture.h" dm/gfx/nvn/
 git apply "$here/picture/picture.patch"
+# The settings' shader is the one that draws the picture on the screen (up to build 28 it stood in td_dump, and colours and sharpness did nothing)
+sed -n '/^static void present_pipeline(MTLPixelFormat format) {/,/^}/p' dm/gfx/nvn/nvn_mtl.m | grep -q 'src_msl = PIC_MSL;'
 # Pictures made between the frames of replays and cut scenes, which the game holds at 30 fps
 cp "$here"/framegen/framegen{,_room}.h dm/gfx/nvn/
 python3 "$here/bc/embed.py" dm/gfx/nvn/framegen_msl.inc "$here/framegen/framegen.metal"
