@@ -29,6 +29,11 @@ sleep 10
 xcrun simctl install "$dev" "$app"
 SIMCTL_CHILD_TV_BACK=1 xcrun simctl launch --stderr="$out/tv.log" "$dev" $id; sleep 5
 xcrun simctl help 2>&1 | grep -iE 'display|io |ui ' || true; xcrun simctl help io 2>&1 | grep -i display | head || true
+if [ -z "$sim" ]; then
+  find "$(xcode-select -p)/.." -maxdepth 4 -name '*.app' -prune | sed 's/^.*Contents//' | head -40 || true
+  xcrun simctl help io 2>&1 | sed -n '/screenConfig/,$p' || true
+  for c in "" list help "--help"; do echo "-- screenConfig $c"; xcrun simctl io "$dev" screenConfig --display=external $c 2>&1 | head -40 || true; done
+fi
 name=$(basename "$sim" .app)
 limit 15 osascript -e "tell application \"System Events\" to tell process \"$name\" to get name of every menu item of menu 1 of every menu bar item of menu bar 1" || true
 limit 15 osascript -e "tell application \"System Events\" to tell process \"$name\" to click (first menu item of menu 1 of menu item \"External Displays\" of menu 1 of menu bar item \"I/O\" of menu bar 1 whose name contains \"1080\")" || true
@@ -37,5 +42,14 @@ xcrun simctl io "$dev" enumerate | grep -iE 'class|size|Port:|width|height|displ
 xcrun simctl io "$dev" screenshot --display=internal "$out/phone.png" || true
 xcrun simctl io "$dev" screenshot --display=external "$out/tv.png" || true
 sleep 15; xcrun simctl io "$dev" screenshot --display=internal "$out/phone-back.png" || true
+colour() { sips -s format bmp "$1" --out "$1.bmp" > /dev/null && python3 - "$1" <<'P'
+import struct, sys
+b = open(sys.argv[1] + '.bmp', 'rb').read(); off, = struct.unpack_from('<I', b, 10); w, h, _, bits = struct.unpack_from('<iiHH', b, 18); n = bits // 8; row = (w * n + 3) // 4 * 4
+at = lambda x, y: tuple(b[off + y * row + x * n:][:3][::-1]); H = abs(h)
+red = sum(at(x * w // 40, y * H // 40)[0] > 200 for x in range(40) for y in range(40)) / 1600
+print(f"{sys.argv[1].split('/')[-1]}: {w}x{H}, red over {red:.0%}")
+P
+}
+for p in phone tv phone-back; do colour "$out/$p.png" || true; done   # the TV all red, the phone not, then the phone red again
 xcrun simctl shutdown "$dev"; sed 's/^.*TV\[/[/' "$out/tv.log" | head -60
 grep -q 'the game is on it' "$out/tv.log" && grep -q 'back on the phone' "$out/tv.log"
