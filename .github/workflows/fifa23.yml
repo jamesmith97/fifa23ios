@@ -114,6 +114,9 @@ jobs:
       - name: Bug reports
         if: always()
         run: bash fifa23/report/test.sh
+      - name: The key and the update list
+        if: always()
+        run: bash fifa23/access/test.sh
       - name: Game memory in files
         if: always()
         run: |

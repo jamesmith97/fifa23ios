@@ -225,7 +225,7 @@ private let restartSettings: Set<String> = ["DM_FPS_TARGET", "DM_RENDER_SCALE", 
 private let restartText = "↻ มีผลเมื่อเปิดเกมใหม่"
 private let groupNames = ["Picture": "ปรับภาพ", "Game": "เกม", "Controls": "การควบคุม", "Performance": "ประสิทธิภาพ"]
 
-private enum Page: String { case play, files, mods, set, donate, about, memory }
+private enum Page: String { case play, files, mods, set, donate, about, memory, key, update }
 
 // MARK: - Settings
 
@@ -357,15 +357,112 @@ private final class CopyPicker: NSObject, UIDocumentPickerDelegate {
     private init(_ done: @escaping ([URL]) -> Void) { self.done = done }
 
     static func show(_ done: @escaping ([URL]) -> Void) {
-        let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow)
-        guard var top = window?.rootViewController else { return }
-        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        guard let top = topController() else { return }
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true), delegate = CopyPicker(done)
         picker.allowsMultipleSelection = true; picker.delegate = delegate; open = delegate
         top.present(picker, animated: true)
     }
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { Self.open = nil; if !urls.isEmpty { done(urls) } }
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { Self.open = nil }
+}
+
+// MARK: - The key and the updates (fifa23/access)
+
+private final class KeyGate: ObservableObject {
+    @Published var key: License?
+    @Published var problem = ""
+    @Published var busy = false
+    init() { find() }
+
+    func find() {
+        do { key = try License.find(in: documents); problem = "" } catch { key = nil; problem = error.localizedDescription }
+        fputs("launcher: key: \(key.map { "\($0.id.prefix(8)), ends \($0.expires)" } ?? problem)\n", stderr)
+    }
+    func take(_ make: () throws -> License) {
+        do {
+            let new = try make()
+            if new.over(at: Date()) { throw License.Problem(new.overText) }
+            try new.save(in: documents); key = new; problem = ""
+        } catch { problem = error.localizedDescription }
+    }
+    func remove() { License.remove(in: documents); find() }
+
+    /// Asks the owner's server, then plays; without a good key it says why.
+    func check(_ play: @escaping () -> Void, refused: @escaping () -> Void) {
+        guard !busy else { return }
+        guard let key else { find(); if self.key == nil { refused() } else { check(play, refused: refused) }; return }
+        busy = true; problem = ""
+        Task { @MainActor in
+            let why = await key.check()
+            self.busy = false
+            if let why { self.problem = why; fputs("launcher: key: \(why)\n", stderr); refused() } else { play() }
+        }
+    }
+}
+
+private final class UpdateModel: ObservableObject {
+    enum State { case idle, looking, failed, latest, new }
+    /// The number the workflow wrote into the app; 0 without one.
+    static let build: Int = {
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("dm/build.txt"), let n = try? String(contentsOf: url, encoding: .utf8) else { return 0 }
+        return Int(n.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+    }()
+    @Published var state = State.idle
+    @Published var list: UpdateList?
+    @Published var part: Double?   // of the IPA, while it is fetched
+    @Published var amount = "", problem = ""
+    @Published var stored = false
+    private var download: IPADownload?
+    private var resume: Data?
+
+    /// found: there is a newer build that the player did not skip.
+    func look(_ found: (() -> Void)? = nil) {
+        guard state != .looking, download == nil else { return }
+        state = .looking
+        Task { @MainActor in
+            let list = await UpdateList.load()
+            self.list = list
+            guard let list else { self.state = .failed; return }
+            guard list.build > Self.build else { self.state = .latest; IPAFile.clear(); return }
+            self.state = .new; self.stored = FileManager.default.fileExists(atPath: IPAFile.place(list.build).path)
+            if Self.build > 0, defaults.integer(forKey: "update.skip") != list.build { found?() }
+        }
+    }
+    func skip() { if let list { defaults.set(list.build, forKey: "update.skip") } }
+
+    func fetch() {
+        guard download == nil, let list, let ipa = list.ipa else { return }
+        part = 0; amount = "กำลังเชื่อมต่อ…"; problem = ""
+        download = IPADownload(list, from: ipa, resume: resume) { [weak self] done, all in
+            self?.part = all > 0 ? Double(done) / Double(all) : 0
+            self?.amount = all > 0 ? String(format: "%.0f / %.0f MB", Double(done) / 1e6, Double(all) / 1e6) : String(format: "%.0f MB", Double(done) / 1e6)
+        } done: { [weak self] end, rest in
+            guard let self else { return }
+            self.download = nil; self.part = nil; self.resume = rest
+            switch end {
+            case .stored: self.stored = true; self.share()
+            case .wrong: self.problem = "ไฟล์ที่ได้มาไม่ถูกต้อง ลองใหม่ หรือใช้หน้าดาวน์โหลดแทน"
+            case .failed: self.problem = "โหลดไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตและพื้นที่ว่างแล้วลองใหม่"
+            }
+        }
+    }
+    func stop() { download?.cancel(); download = nil; part = nil }
+
+    /// To the player's signing app.
+    func share() {
+        guard let list, let top = topController() else { return }
+        let sheet = UIActivityViewController(activityItems: [IPAFile.place(list.build)], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = top.view
+        sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+        sheet.popoverPresentationController?.permittedArrowDirections = []
+        top.present(sheet, animated: true)
+    }
+}
+
+private func topController() -> UIViewController? {
+    var top = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController
+    while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
+    return top
 }
 
 // In the system library, without a public header.
@@ -406,6 +503,10 @@ private struct LauncherView: View {
     @StateObject private var picture = SupportPicture()
     @State private var picking = false
     @StateObject private var mods = ModList()
+    @StateObject private var gate = KeyGate()
+    @StateObject private var update = UpdateModel()
+    @State private var code = ""
+    @State private var removingKey = false
     @State private var pickingModFolder = false
     @State private var deleting: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -450,6 +551,7 @@ private struct LauncherView: View {
             if resources.external { resources.rescan() }
             fputs("launcher: memory: \(memory.raised ? "raised" : "not raised"), limit \(gigabytes(memory.limit)) of \(gigabytes(Double(ProcessInfo.processInfo.physicalMemory)))\n", stderr)
             mods.takeDropped()
+            update.look { if page == .play { withAnimation(.easeOut(duration: 0.18)) { page = .update } } }
             while !Task.isCancelled {
                 memory = MemoryAllowance()
                 try? await Task.sleep(for: .seconds(2))
@@ -509,31 +611,35 @@ private struct LauncherView: View {
             }.font(.system(size: phone ? 16 : 20)).lineLimit(1).minimumScaleFactor(0.8)
             Button {
                 if !ready { withAnimation(.easeOut(duration: 0.18)) { page = .files } }
-                else if resources.external { resources.verify(play) } else { play() }
+                else { gate.check({ if resources.external { resources.verify(play) } else { play() } }, refused: { withAnimation(.easeOut(duration: 0.18)) { page = .key } }) }
             } label: {
                 HStack(spacing: 12) {
-                    if resources.busy { ProgressView().tint(Look.navy) } else if ready { Image(systemName: "play.fill") }
-                    Text(resources.busy ? "กำลังตรวจไฟล์…" : ready ? "เล่นเกม" : "เลือกไฟล์เกม")
+                    if resources.busy || gate.busy { ProgressView().tint(Look.navy) } else if ready { Image(systemName: "play.fill") }
+                    Text(resources.busy ? "กำลังตรวจไฟล์…" : gate.busy ? "กำลังตรวจคีย์…" : ready ? "เล่นเกม" : "เลือกไฟล์เกม")
                 }
                 .font(.system(size: phone ? 21 : 26, weight: .semibold)).foregroundStyle(Look.navy)
                 .frame(width: phone ? 260 : 340, height: phone ? 58 : 76)
                 .background(Look.mint, in: .capsule).contentShape(.capsule)
                 .shadow(color: Look.navy.opacity(0.5), radius: 20, y: 12)
             }
-            .buttonStyle(.plain).disabled(resources.busy || mods.busy)
+            .buttonStyle(.plain).disabled(resources.busy || mods.busy || gate.busy)
             HStack(spacing: 10) {
                 Button { show(.donate) } label: { pill("สนับสนุน", "heart", phone) }.buttonStyle(.plain)
                 Link(destination: contactPage) { pill("ติดต่อสอบถาม", "message", phone) }.buttonStyle(.plain)
                 Button { showReport(playing: false) } label: { pill("แจ้งบัค", "ladybug", phone) }.buttonStyle(.plain)
             }
-            Button { show(.about) } label: {
-                Text("FIFA 23 Launcher · by JPCPhone").font(.footnote).foregroundStyle(Look.dim).contentShape(.rect)
-            }.buttonStyle(.plain)
+            HStack(spacing: 10) {
+                Button { show(.update); update.look() } label: { pill(update.state == .new ? "มีอัปเดตใหม่" : "อัปเดต", update.state == .new ? "arrow.down.circle.fill" : "arrow.down.circle", phone, lit: update.state == .new) }.buttonStyle(.plain)
+                Button { show(.key) } label: { pill("คีย์", gate.key == nil ? "key" : "key.fill", phone) }.buttonStyle(.plain).accessibilityHint(gate.key == nil ? "ยังไม่มีคีย์" : "มีคีย์แล้ว")
+                Button { show(.about) } label: {
+                    Text("by JPCPhone").font(.footnote).foregroundStyle(Look.dim).frame(minHeight: 44).contentShape(.rect)
+                }.buttonStyle(.plain)
+            }
         }
     }
 
-    private func pill(_ title: String, _ symbol: String, _ phone: Bool) -> some View {
-        Label(title, systemImage: symbol).font(.system(size: phone ? 15 : 17, weight: .medium)).lineLimit(1).fixedSize()
+    private func pill(_ title: String, _ symbol: String, _ phone: Bool, lit: Bool = false) -> some View {
+        Label(title, systemImage: symbol).foregroundStyle(lit ? Look.mint : Look.text).font(.system(size: phone ? 15 : 17, weight: .medium)).lineLimit(1).fixedSize()
             .padding(.horizontal, phone ? 16 : 22).frame(height: phone ? 44 : 52).contentShape(.capsule)
             .glassEffect(.regular.interactive(), in: .capsule)
     }
@@ -582,6 +688,8 @@ private struct LauncherView: View {
             case .donate: donate(phone)
             case .about: about(phone)
             case .memory: memoryPage(phone)
+            case .key: keyPage(phone)
+            case .update: updatePage(phone)
             case .play: EmptyView()
             }
         }
@@ -658,6 +766,81 @@ private struct LauncherView: View {
     }
 
     /// The owner's WWE 2K17 app shows the same: whether the signature lets the app use more memory, how much that is, and what to do about it.
+    @ViewBuilder private func keyPage(_ phone: Bool) -> some View {
+        heading("คีย์เข้าเล่น", phone)
+        if let key = gate.key {
+            box(phone) {
+                aboutRow("คีย์ของ", key.holder); line
+                aboutRow("ใช้ได้ถึง", key.expires == "never" ? "ตลอด" : key.expires)
+            }
+        }
+        if !gate.problem.isEmpty { Text(gate.problem).font(.subheadline.weight(.medium)).foregroundStyle(Look.pink) }
+        if gate.key == nil { Text("วางโค้ดที่ขึ้นต้นด้วย FIFA23- ที่ได้รับจาก JPCPhone").font(.subheadline).foregroundStyle(Look.soft) }
+        HStack(spacing: 10) {
+            TextField("FIFA23-…", text: $code).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit(takeCode)
+                .padding(.horizontal, 16).frame(minHeight: 46).background(Color.white.opacity(0.12), in: .capsule).accessibilityLabel("โค้ดคีย์")
+            Button(action: takeCode) {
+                Text("ใส่คีย์").font(.body.weight(.semibold)).foregroundStyle(Look.navy).lineLimit(1).fixedSize()
+                    .padding(.horizontal, 20).frame(minHeight: 46).background(Look.mint, in: .capsule).contentShape(.capsule)
+            }.buttonStyle(.plain).disabled(code.isEmpty).opacity(code.isEmpty ? 0.45 : 1)
+        }
+        HStack(spacing: 10) {
+            PasteButton(payloadType: String.self) { words in if let word = words.first { DispatchQueue.main.async { code = word; takeCode() } } }.labelStyle(.titleAndIcon).buttonBorderShape(.capsule).tint(Color.white.opacity(0.25))
+            smallButton("เลือกไฟล์คีย์", "folder") {
+                CopyPicker.show { urls in
+                    gate.take { try License(text: String(contentsOf: urls[0], encoding: .utf8)) }
+                    urls.forEach { try? FileManager.default.removeItem(at: $0) }
+                }
+            }
+            if gate.key != nil { smallButton("ลบคีย์", "trash") { removingKey = true } }
+        }
+        .confirmationDialog("ลบคีย์ออกจากเครื่องนี้", isPresented: $removingKey, titleVisibility: .visible) { Button("ลบคีย์", role: .destructive) { gate.remove() } }
+        Text("แอปตรวจคีย์กับเซิร์ฟเวอร์ตอนกดเล่นเกม จึงต้องต่ออินเทอร์เน็ต คีย์ที่ไม่มีวันหมดอายุเล่นแบบไม่มีเน็ตได้ 7 วันหลังตรวจครั้งล่าสุด").font(.footnote).foregroundStyle(Look.soft)
+    }
+    private func takeCode() { let word = code; gate.take { try License(pasted: word) }; if gate.problem.isEmpty { code = "" } }
+
+    @ViewBuilder private func updatePage(_ phone: Bool) -> some View {
+        heading(update.state == .new ? "มีอัปเดตใหม่" : "อัปเดต", phone)
+        box(phone) {
+            aboutRow("บิ้วในเครื่องนี้", UpdateModel.build > 0 ? "\(UpdateModel.build)" : "-")
+            if let list = update.list { line; aboutRow("บิ้วล่าสุด", "\(list.build)") }
+        }
+        switch update.state {
+        case .looking: ProgressView("กำลังตรวจอัปเดต…").tint(Look.text)
+        case .failed: Text("ตรวจอัปเดตไม่สำเร็จ ลองใหม่อีกครั้ง").foregroundStyle(Look.pink)
+        case .latest: Label("เป็นบิ้วล่าสุดแล้ว", systemImage: "checkmark.circle.fill").foregroundStyle(Look.mint)
+        case .new: newBuild(phone)
+        case .idle: EmptyView()
+        }
+        if update.part == nil, update.state != .looking { smallButton("ตรวจอัปเดตอีกครั้ง", "arrow.clockwise") { update.look() } }
+    }
+
+    @ViewBuilder private func newBuild(_ phone: Bool) -> some View {
+        if let list = update.list {
+            if !list.notes.isEmpty { Text(list.notes).foregroundStyle(Look.soft) }
+            if let part = update.part {
+                ProgressView(value: min(part, 1)) { Text("กำลังโหลด… เปิดแอปค้างไว้จนเสร็จ") } currentValueLabel: { Text(update.amount).monospacedDigit() }.tint(Look.mint)
+                smallButton("ยกเลิก", "xmark") { update.stop() }
+            } else {
+                if list.ipa != nil {
+                    Button { update.stored ? update.share() : update.fetch() } label: {
+                        Label(update.stored ? "ส่งไปแอปเซ็น" : "โหลดในแอป", systemImage: update.stored ? "square.and.arrow.up" : "arrow.down").font(.body.weight(.semibold)).foregroundStyle(Look.navy)
+                            .frame(maxWidth: .infinity, minHeight: phone ? 46 : 54).background(Look.mint, in: .capsule).contentShape(.capsule)
+                    }.buttonStyle(.plain)
+                }
+                if let link = list.page {
+                    HStack(spacing: 10) {
+                        smallButton("เปิดหน้าดาวน์โหลด", "safari") { UIApplication.shared.open(link) }
+                        smallButton("คัดลอกลิงก์", "doc.on.doc") { UIPasteboard.general.string = link.absoluteString }
+                    }
+                }
+                smallButton("ข้ามบิ้วนี้", "forward.end") { update.skip(); show(.update) }
+            }
+            if !update.problem.isEmpty { Text(update.problem).font(.subheadline).foregroundStyle(Look.pink) }
+            Text("เซ็นด้วยใบเซ็นเดิมและ bundle id เดิม แล้วติดตั้งทับ เซฟและไฟล์เกมจะอยู่ครบ อย่าลบแอปเก่าก่อน\nbundle id: \(Bundle.main.bundleIdentifier ?? "-")").font(.footnote).foregroundStyle(Look.restart)
+        }
+    }
+
     @ViewBuilder private func memoryPage(_ phone: Bool) -> some View {
         Label(memory.title, systemImage: memory.raised ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
             .font(.system(size: phone ? 20 : 28, weight: .semibold)).foregroundStyle(memory.raised ? Look.mint : Look.restart).accessibilityAddTraits(.isHeader)
@@ -840,6 +1023,7 @@ private struct LauncherView: View {
         box(phone) {
             aboutRow("FIFA 23 Launcher", "by JPCPhone"); line
             aboutRow("รุ่นเกม", (info("CFBundleShortVersionString") as? String) ?? "-"); line
+            aboutRow("บิ้ว", UpdateModel.build > 0 ? "\(UpdateModel.build)" : "-"); line
             Link(destination: URL(string: "https://github.com/ohxiaoguang/touchline23")!) { aboutRow("ตัวรันเกม", "Touchline 23 (MIT)") }.buttonStyle(.plain)
         }
         Text("โปรเจกต์อิสระของชุมชน ไม่เกี่ยวข้องกับ EA SPORTS หรือ Nintendo ใช้กับไฟล์เกมของคุณเอง").font(.footnote).foregroundStyle(Look.soft)
@@ -984,7 +1168,7 @@ public func dmGameSettings(_ viewController: UnsafeMutableRawPointer) -> UnsafeM
 // Shows the launcher over the root view controller and calls done once the settings are in the environment; false (done is not called) when there is no launcher
 @_cdecl("dm_show_launcher")
 public func dmShowLauncher(_ viewController: UnsafeMutableRawPointer, _ done: @convention(c) () -> Void) -> Bool {
-    if ProcessInfo.processInfo.environment["DM_LAUNCHER"] == "0" { fputs("launcher: off (DM_LAUNCHER=0)\n", stderr); return false }
+    if ProcessInfo.processInfo.environment["DM_LAUNCHER"] == "0", (try? License.find(in: documents)) != nil { fputs("launcher: off (DM_LAUNCHER=0)\n", stderr); return false }   // not a way around the key
     guard let settings = settingsHere() else { return false }
     let parent = Unmanaged<UIViewController>.fromOpaque(viewController).takeUnretainedValue()
     let model = LauncherModel(settings)
