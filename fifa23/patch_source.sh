@@ -38,6 +38,10 @@ git apply "$here/hud/hud.patch"
 # The player's picture settings, and the settings that change while the game runs (the gear)
 cp "$here/picture/pes_picture.h" dm/gfx/nvn/
 git apply "$here/picture/picture.patch"
+# Pictures made between the frames of replays and cut scenes, which the game holds at 30 fps
+cp "$here"/framegen/framegen{,_room}.h dm/gfx/nvn/
+python3 "$here/bc/embed.py" dm/gfx/nvn/framegen_msl.inc "$here/framegen/framegen.metal"
+git apply "$here/framegen/framegen.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
         NSPhotoLibraryAddUsageDescription: "บันทึกรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
 grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml

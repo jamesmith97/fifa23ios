@@ -99,6 +99,9 @@ jobs:
       - name: Picture settings, on the CPU and the GPU
         if: always()
         run: clang -Wall -Wextra -Werror -fobjc-arc fifa23/picture/test.m -framework Foundation -framework Metal -framework CoreGraphics -o "$RUNNER_TEMP/pic_test" && "$RUNNER_TEMP/pic_test"
+      - name: Made pictures between frames, on the CPU and the GPU
+        if: always()
+        run: bash fifa23/framegen/test.sh "$RUNNER_TEMP/fg"
       - name: Changed parts of game files
         if: always()
         run: clang -Wall -Wextra -Werror -fsanitize=address,undefined fifa23/splice/test.c -o "$RUNNER_TEMP/splice_test" && "$RUNNER_TEMP/splice_test"

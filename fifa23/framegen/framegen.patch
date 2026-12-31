@@ -1,0 +1,138 @@
+diff --git a/dm/games/settings.tsv b/dm/games/settings.tsv
+index 34464f6..35413ec 100644
+--- a/dm/games/settings.tsv
++++ b/dm/games/settings.tsv
+@@ -17,6 +17,7 @@ DM_PRESENT_UPSCALE	choice	off=Standard,metalfx=MetalFX	off	always	Game	Upscaling
+ DM_LANG	choice	languages	build:DM_LANG	languages>1	Game	Game language		level=basic
+ DM_FULLSCREEN	choice	0=Window,1=Fullscreen	0	platform:mac	Game	Display mode		level=basic
+ DM_PICTURE_FIT	choice	fit=Fit,fill=Fill,stretch=Stretch	fit	platform:ios	Game	Picture	Fill crops the game's 16:9 picture to cover the screen.
++DM_FRAMEGEN	toggle	-	1	platform:ios	Game	Smoother 30 fps scenes	Shows a made picture between two frames where the game holds 30.
+ DM_PIC_LOOK	choice	natural=Natural,vivid=Vivid,extra=Extra vivid,custom=Custom	natural	platform:ios	Game	Colours
+ DM_PIC_BRIGHT	range	0.5:1.5:0.05	1.0	platform:ios	Game	Brightness		needs=DM_PIC_LOOK=custom
+ DM_PIC_CONTRAST	range	0.5:1.5:0.05	1.0	platform:ios	Game	Contrast		needs=DM_PIC_LOOK=custom
+diff --git a/dm/gfx/nvn/hle_nvn.c b/dm/gfx/nvn/hle_nvn.c
+index e8bc823..67b4ba1 100644
+--- a/dm/gfx/nvn/hle_nvn.c
++++ b/dm/gfx/nvn/hle_nvn.c
+@@ -1537,9 +1537,13 @@ static _Atomic int g_fs_k;   // the hold presentation follows (0 = not decided y
+ static _Atomic int g_f60_up;   // 1: the game's interval 2 is presented at 1
+ static int f60_want(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_FPS_TARGET"); v = !fps_step_cap() && e && !strcmp(e, "60"); if (v) LOG("[nvn] scenes the game holds at 30 fps run at 60 while the GPU has time (DM_FPS_TARGET=60)"); } return v; }
+ #include "nvn_f60.h"
++#include "framegen_room.h"
++void mtl_framegen_room(int room);   // framegen.h
+ static void f60_frame(int itv, double gpu, double frame) {   // the present thread, once a frame: the interval the game asks for, the last GPU time known and this frame's length in ms
+-    static f60_t st; if (!f60_want()) return;
+-    int was = st.up, up = f60_step(&st, itv, gpu, frame);
++    static f60_t st; static fgr_t room;
++    int was = st.up, up = f60_want() ? f60_step(&st, itv, gpu, frame) : 0;
++    mtl_framegen_room(fgr_step(&room, itv, up, f60_want(), gpu) && dm_thermal_now() < 3);   // 3: iOS is about to slow everything down
++    if (!f60_want()) return;
+     atomic_store(&g_f60_up, up);
+     static int n; if (up != was && n < 60) { n++; LOG("[nvn] frame %llu: a scene the game holds at %d fps now runs at %d (GPU %.1f ms)", (unsigned long long)g_frame, 60 / (itv > 1 ? itv : 1), up ? 60 : 30, gpu); }
+ }
+diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
+index 070a89c..7b1192c 100644
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -84,14 +84,14 @@ static _Atomic uint32_t g_present_qos;
+ #define ALLOC_MAX 8
+ static id<MTL4CommandAllocator> g_alloc4[ALLOC_MAX]; static int g_alloc_n, g_alloc_cur;   // Command allocator pool of the main submission: at start pick one the GPU has finished with, create a new one if there is none (wait only at the cap)
+ static id<MTL4CommandAllocator> g_up_alloc4[3];
+-static id<MTL4CommandAllocator> g_present_alloc4[3];
+-static id<MTL4CommandBuffer> g_present_cb[3];
++static id<MTL4CommandAllocator> g_present_alloc4[6];   // 3 on: framegen.h, the frames shown a tick after a made picture
++static id<MTL4CommandBuffer> g_present_cb[6];
+ static id<MTL4ArgumentTable> g_vt, g_ft, g_ct, g_up_ct;
+ static int g_vbuf_cache = 1;   // DM_NVN_VBUF_CACHE=0 restores the uncached path for A/B measurements
+ static uint64_t g_vt_addr[31]; static uint32_t g_vt_valid;
+ static uint64_t g_vbuf_resolve, g_vbuf_reuse, g_vbuf_set, g_vbuf_skip;
+ static id<MTL4ArgumentTable> g_present_args;
+-static id<MTLBuffer> g_present_uv[3];
++static id<MTLBuffer> g_present_uv[6];
+ static uint64_t g_present_alloc_fence[3];
+ static pthread_mutex_t g_pq_mu = PTHREAD_MUTEX_INITIALIZER;
+ static pthread_cond_t g_pq_cv = PTHREAD_COND_INITIALIZER;
+@@ -352,6 +352,9 @@ void mtl_init(void) {
+         if (!g_alloc4[i]) MDIE("failed to create MTL4CommandAllocator[%d]: %s", i, ae.localizedDescription.UTF8String);
+         g_up_alloc4[i] = [g_dev newCommandAllocatorWithDescriptor:ad error:&ae];
+         if (!g_up_alloc4[i]) MDIE("failed to create upload MTL4CommandAllocator[%d]: %s", i, ae.localizedDescription.UTF8String);
++    }
++    for (int i = 0; i < 6; i++) {
++        NSError *ae = nil;
+         MTL4CommandAllocatorDescriptor *pad = [MTL4CommandAllocatorDescriptor new];
+         pad.label = [NSString stringWithFormat:@"nvn-mtl present allocator %d", i];
+         g_present_alloc4[i] = [g_dev newCommandAllocatorWithDescriptor:pad error:&ae];
+@@ -371,7 +374,7 @@ void mtl_init(void) {
+     pad.maxTextureBindCount = 1; pad.maxSamplerStateBindCount = 1; pad.maxBufferBindCount = 1;
+     g_present_args = [g_dev newArgumentTableWithDescriptor:pad error:&ate];
+     if (!g_present_args) MDIE("failed to create the present argument table: %s", ate.localizedDescription.UTF8String);
+-    for (int i = 0; i < 3; i++) {
++    for (int i = 0; i < 6; i++) {
+         g_present_uv[i] = [g_dev newBufferWithLength:sizeof(float) * 16 options:MTLResourceStorageModeShared];
+         if (!g_present_uv[i]) MDIE("failed to create present UV buffer[%d]", i);
+         res_add(g_present_uv[i]);
+@@ -8609,6 +8612,9 @@ static int present_encode_m4(id<MTL4CommandBuffer> cb, id<MTLTexture> src, id<MT
+     return 1;
+ }
+ static double g_link_it_tin;   // Enqueue time of the frame the display-link callback is presenting (read and written only on the display-link thread)
++static double g_link_vperiod, g_link_vhalf;   // virtual ticks (link_range): seconds per counted tick (0 = every callback is a tick) and half a refresh of the screen
++static int g_link_mode;
++#include "framegen.h"
+ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t ticket, const int crop[4], id<CAMetalDrawable> supplied, double target_ts) {
+     if (g_present_stall_ns) { struct timespec ts = {0, (long)g_present_stall_ns}; nanosleep(&ts, NULL); }
+     g_present_n++;
+@@ -8683,11 +8689,13 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
+     [g_q4 waitForDrawable:dr];
+     id<MTL4CommandBuffer> cb = g_present_cb[alloc_i];
+     [cb beginCommandBufferWithAllocator:g_present_alloc4[alloc_i]];
+-    if (!present_encode_m4(cb, src, dr.texture, crop, alloc_i)) { [cb endCommandBuffer]; [g_q4 signalDrawable:dr]; return 0; }
++    id<MTLTexture> made = fg_encode(cb, src, crop, alloc_i, period, target_ts); int is_made = made != nil;   // the picture between the last frame and this one (framegen.h)
++    if (!present_encode_m4(cb, made ? made : src, dr.texture, made ? NULL : crop, alloc_i)) { [cb endCommandBuffer]; [g_q4 signalDrawable:dr]; return 0; }
+     [cb endCommandBuffer];
+     MTL4CommitOptions *o = [MTL4CommitOptions new];
+     [o addFeedbackHandler:^(id<MTL4CommitFeedback> f) {
+         if (f.error) MLOG("[RED] display command buffer error: %s", f.error.description.UTF8String);
++        else if (is_made && f.GPUEndTime > f.GPUStartTime) { atomic_fetch_add(&g_fg_us, (uint64_t)((f.GPUEndTime - f.GPUStartTime) * 1e6)); atomic_fetch_add(&g_fg_us_n, 1); }
+         pthread_mutex_lock(&g_pq_mu); if (ticket > g_pq_done) g_pq_done = ticket; g_pq_inflight--; pthread_cond_broadcast(&g_pq_cv); pthread_mutex_unlock(&g_pq_mu);
+     }];
+     id<MTL4CommandBuffer> buffers[] = {cb};
+@@ -8739,7 +8747,6 @@ static void ext_wait(uint64_t v) { if (v && g_ext_ev) [g_q4 waitForEvent:g_ext_e
+ static pq_item g_pq[PQ];
+ static uint64_t g_pq_in;
+ static int present_now(const tex_t *, double, uint64_t, uint64_t, const int[4], id<CAMetalDrawable>, double);
+-static double g_link_vperiod, g_link_vhalf;   // virtual ticks (link_range): seconds per counted tick (0 = every callback is a tick) and half a refresh of the screen
+ 
+ @interface NvMetalDisplayLinkDelegate : NSObject <CAMetalDisplayLinkDelegate>
+ @end
+@@ -8773,6 +8780,11 @@ __attribute__((weak)) uint64_t dm_focus_in_since(void) { return 0; }
+     g_link_tick_n++;
+     pthread_cond_broadcast(&g_link_cv);
+     pthread_mutex_unlock(&g_link_mu);
++    if (g_fg.pend) {   // the frame that the made picture on screen led to, in the middle of its present interval
++        double t = update.targetPresentationTimestamp; int shown = 0;
++        if (g_link_hold_until > 0 && t < g_link_hold_until - 0.008 && t > g_fg.pend_at && dm_focus_now()) @autoreleasepool { shown = fg_show(update.drawable, t); }
++        g_fg.pend = 0; if (shown) return;
++    }
+     pthread_mutex_lock(&g_pq_mu);
+     if (!g_dm_present_link || g_pq_read == g_pq_in) { pthread_mutex_unlock(&g_pq_mu); return; }
+     // The previous frame's present interval was >= 2 (period > 25 ms): keep it on screen for its whole period before taking the next one, as the Switch flips only every N vertical syncs. This also holds while the link runs at 60 Hz (Mario 1.2.1 sets 2 for single frames, see nvn_game_fps in hle_nvn.c);
+diff --git a/dm/ios/Sources/front_ios.m b/dm/ios/Sources/front_ios.m
+index a587819..4ec44cd 100644
+--- a/dm/ios/Sources/front_ios.m
++++ b/dm/ios/Sources/front_ios.m
+@@ -19,6 +19,7 @@ int front_ios_boot_ok(void);
+ UIView *dm_game_settings(void *view_controller);
+ int dm_gamepad_setting(const char *env, int on);
+ void mtl_set_upscale(int on);
++void mtl_set_framegen(int on);
+ bool dm_show_launcher(void *view_controller, void (*done)(void));   // Launcher.swift: false = no launcher (no dm/launcher.json, or DM_LAUNCHER=0)
+ 
+ static CAMetalLayer *g_layer;
+@@ -148,6 +149,7 @@ void dm_setting_live(const char *env, const char *value) {
+         g_root.hud.hidden = !on;
+     }
+     else if (!strcmp(env, "DM_PRESENT_UPSCALE")) mtl_set_upscale(!strcmp(value, "metalfx"));
++    else if (!strcmp(env, "DM_FRAMEGEN")) mtl_set_framegen(on);
+     else if (!strcmp(env, "DM_RUMBLE")) dm_haptics_enable(on);
+     else if (!strcmp(env, "DM_RUMBLE_GAIN")) dm_haptics_apple_gain(strtof(value, NULL));
+     else dm_gamepad_setting(env, on);
