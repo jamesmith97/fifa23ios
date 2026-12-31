@@ -7,24 +7,65 @@ cd "$1"
 # The owner's launcher and picture, and Thai words on the touch buttons
 cp "$here/launcher/Launcher.swift" "$here"/launcher/fifa23-*.webp dm/ios/Sources/
 git apply "$here/thai-buttons.patch"
+# Mods: folders of changed game files, read in place of the game's own
+cp "$here/mods/Mods.swift" dm/ios/Sources/
+sed -i.bak "s#f'{ios}/Sources/Launcher.swift'\]#f'{ios}/Sources/Mods.swift', &#" dm/ios/tools/compile_check.py
+grep -q Sources/Mods.swift dm/ios/tools/compile_check.py
+# Bug reports that go to the owner
+cp "$here"/report/Report{,Body}.swift dm/ios/Sources/
+sed -i.bak "s#f'{ios}/Sources/Mods.swift'#f'{ios}/Sources/Report.swift', f'{ios}/Sources/ReportBody.swift', &#" dm/ios/tools/compile_check.py
+grep -q Sources/ReportBody.swift dm/ios/tools/compile_check.py
+# The key a player needs, and the update check
+cp "$here"/access/{License,Updates}.swift dm/ios/Sources/
+sed -i.bak "s#f'{ios}/Sources/Report.swift'#f'{ios}/Sources/License.swift', f'{ios}/Sources/Updates.swift', &#" dm/ios/tools/compile_check.py
+grep -q Sources/License.swift dm/ios/tools/compile_check.py
 # iPhones before the A17 Pro have no BC textures: convert them on the GPU as they are uploaded
 cp "$here"/bc/bcx_gpu.[hm] dm/gfx/tex/
 python3 "$here/bc/embed.py" dm/gfx/tex/bcx_msl.inc "$here"/bc/bcx_tables.h "$here"/bc/bcx_core.h "$here"/bc/bcx_kernel.metal
 git apply "$here/bc/bc-textures.patch"
+# The game's own texture compression in the log: its options, and its blocks in the long-frame lines
+git apply "$here/gamebc/compress-log.patch"
+# Menus and replays, which the game holds at 30 fps, at 60 while the GPU has time (the launcher's frame rate setting at 60)
+cp "$here/fps/nvn_f60.h" dm/gfx/nvn/
+git apply "$here/fps/menus-60.patch"
+# Mods that hold only what they change in a large game file
+cp "$here/splice/splice.h" dm/host/
+git apply "$here/splice/splice.patch"
 # The game's memory in files when it does not fit iOS's limit for the app, and memory readings in Documents/memory.tsv
 cp "$here/ram/guest_file.h" dm/host/
 git apply "$here/ram/guest-files.patch"
 # Game files picked where they are (PickedFiles)
 git apply "$here/files/picked-files.patch"
+# The Files app hides .txt, so a keys file saved as prod.keys.txt looks right and was not found
+sed -i.bak 's/return lower.hasSuffix(".keys")/return lower.hasSuffix(".keys") || lower.hasSuffix(".keys.txt")/' dm/apple/ResourceDiscovery.swift
+grep -q 'keys.txt' dm/apple/ResourceDiscovery.swift
 # The performance HUD of the PES 2018 app in place of the frame-rate counter
 cp "$here/hud/pes_hud.h" dm/ios/Sources/
 git apply "$here/hud/hud.patch"
+# The player's picture settings, and the settings that change while the game runs (the gear)
+cp "$here/picture/pes_picture.h" dm/gfx/nvn/
+git apply "$here/picture/picture.patch"
+# The settings' shader is the one that draws the picture on the screen (up to build 28 it stood in td_dump, and colours and sharpness did nothing)
+sed -n '/^static void present_pipeline(MTLPixelFormat format) {/,/^}/p' dm/gfx/nvn/nvn_mtl.m | grep -q 'src_msl = PIC_MSL;'
+# Pictures made between the frames of replays and cut scenes, which the game holds at 30 fps
+cp "$here"/framegen/framegen{,_room}.h dm/gfx/nvn/
+python3 "$here/bc/embed.py" dm/gfx/nvn/framegen_msl.inc "$here/framegen/framegen.metal"
+git apply "$here/framegen/framegen.patch"
+# iPhone 11: the drawing layer over Metal 3, for GPUs without Metal 4
+cp "$here/metal3/metal3.h" dm/gfx/nvn/
+git apply "$here/metal3/metal3.patch"
+# The game on a TV over its whole screen, and each controller a player of its own
+cp "$here/tv/pes_tv.h" dm/ios/Sources/
+git apply "$here/tv/tv.patch"
+# Less load while the phone is hot
+cp "$here/heat/heat.h" dm/ios/Sources/
+git apply "$here/heat/heat.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
         NSPhotoLibraryAddUsageDescription: "บันทึกรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
 grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml
-# The A18 target lets the compiler use instructions that an M1 iPad does not have (nxnative saw SIGILL); M1 is the oldest chip supported
-sed -i.bak 's/-mcpu=apple-a18/-mcpu=apple-m1/' dm/ios/project.yml dm/ios/tools/compile_check.py
-grep -q -- '-mcpu=apple-m1' dm/ios/project.yml
+# The A18 target lets the compiler use instructions that an M1 iPad does not have (nxnative saw SIGILL); the A13 (iPhone 11) is the oldest chip supported
+sed -i.bak 's/-mcpu=apple-a18/-mcpu=apple-a13/' dm/ios/project.yml dm/ios/tools/compile_check.py
+grep -q -- '-mcpu=apple-a13' dm/ios/project.yml
 [ -z "${SKIP_SHADER_TOOLS:-}" ] || exit 0
 # With another Metal compiler than the locked one, build through the project's own wrapper, which still insists on the locked translator
 if ! differing=$(python3 dm/gfx/tools/dmsh_chain.py --check-tools); then

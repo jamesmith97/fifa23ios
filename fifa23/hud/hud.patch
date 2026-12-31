@@ -2,9 +2,14 @@ diff --git a/dm/games/settings.tsv b/dm/games/settings.tsv
 index 293ba59..5b1cfd5 100644
 --- a/dm/games/settings.tsv
 +++ b/dm/games/settings.tsv
-@@ -17,8 +17,8 @@ DM_PRESENT_UPSCALE	choice	off=Standard,metalfx=MetalFX	off	always	Game	Upscaling
+@@ -11,13 +11,13 @@
+ # Rows the fork's host does not read (DM_PRESENT_SNAP, DM_PSO_MTL4, DM_PSO_PREBUILD, DM_RUMBLE_MIN, DM_UPSCALER, DM_SCREEN_ASPECT) are left out on purpose: a switch
+ # the host ignores would only sit in the window dead. FPS_TARGET/FPS_HOLD are always shown: DM_FPS_TARGET env is read by hle_fpslock.c even when the profile's own fps_target is 0.
+ DM_FPS_TARGET	choice	0=Game default,30=30 fps,60=60 fps	DM_GAME_FPS_TARGET	always	Game	Frame rate		level=basic
 -DM_RENDER_SCALE	range	0.5:1.0:0.05	1.0	fixups:RENDER_SCALE	Game	Render scale		level=basic
 +DM_RENDER_SCALE	range	0.5:1.0:0.05	0.8	fixups:RENDER_SCALE	Game	Render scale		level=basic
+ DM_OPMODE	choice	1=Docked,0=Handheld	DM_GAME_OPMODE	always	Game	Console mode		level=basic
+ DM_PRESENT_UPSCALE	choice	off=Standard,metalfx=MetalFX	off	always	Game	Upscaling	Uses more GPU time and can increase heat.
  DM_LANG	choice	languages	build:DM_LANG	languages>1	Game	Game language		level=basic
  DM_FULLSCREEN	choice	0=Window,1=Fullscreen	0	platform:mac	Game	Display mode		level=basic
  DM_PICTURE_FIT	choice	fit=Fit,fill=Fill	fit	platform:ios	Game	Picture	Fill crops the game's 16:9 picture to cover the screen.

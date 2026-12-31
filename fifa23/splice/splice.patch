@@ -1,0 +1,55 @@
+diff --git a/dm/host/hle_fs.c b/dm/host/hle_fs.c
+index 9702f3c..3ef7907 100644
+--- a/dm/host/hle_fs.c
++++ b/dm/host/hle_fs.c
+@@ -325,6 +325,9 @@ static int container_path(const char *path, nxrom **fs, uint64_t *entry) {
+     }
+     return 0;
+ }
++#include "splice.h"
++static splice_t *g_splice[65536];   // changes a mod lays over a container file (<file>.splice)
++static ssize_t splice_base(void *h, void *buf, size_t n, uint64_t off) { return nxrom_read(g_file_container[(uintptr_t)h], g_container_entry[(uintptr_t)h], buf, n, (int64_t)off); }
+ static int container_fd(uint64_t h) { return h<65536 && g_file_container[h]!=NULL; }
+ 
+ // ---------- ROMFS mod overlay over an external container (NSP / gamecard) ----------
+@@ -854,6 +857,12 @@ HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Re
+           if (fd>=65536) { close(fd); return RES_FAIL; }
+           g_file_container[fd]=fs; g_container_entry[fd]=entry;
+           g_fmode[fd]=MODE_READ; g_fsave[fd]=0; *out=(uint64_t)fd;
++          { char sp[1024], mp[1024]; int isdir = 0, sf = -1;
++            if (snprintf(sp, sizeof sp, "%s.splice", path) < (int)sizeof sp && mod_path(sp, mp, sizeof mp, &isdir, NULL) == 1 && !isdir) {
++                if ((sf = open(mp, O_RDONLY)) >= 0) g_splice[fd] = splice_open(sf, info.size);
++                if (g_splice[fd]) { atomic_fetch_add(&g_mod_hits, 1); LOG("mod overlay: %s with %u changed parts from %s", path, g_splice[fd]->n, mp); }
++                else { if (sf >= 0) close(sf); atomic_fetch_add(&g_mod_errs, 1); LOG("[RED] mod overlay: %s does not fit the game's %s -- not used", mp, path); }
++            } }
+           fslog_init();
+           if (g_fslog && fd<4096) { pthread_mutex_lock(&g_fslog_lock); free(g_fdpath[fd]); g_fdpath[fd]=strdup(path); pthread_mutex_unlock(&g_fslog_lock); }
+           return RES_OK;
+@@ -896,7 +905,8 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)",
+     dm_guest_write_prepare(buf, sz);   // The destination may be a texture pool page write-protected by the graphics layer: a kernel write to a read-only page returns EFAULT instead of page-faulting, so unprotect and mark dirty first
+     if (off < 0 || sz > INT64_MAX || (uint64_t)off > INT64_MAX-sz) { *out=0; return RES_FAIL; }
+     while (got < sz) {
+-        ssize_t r = container_fd(h) ? nxrom_read(g_file_container[h],g_container_entry[h],(uint8_t *)buf+got,sz-got,off+got)
++        ssize_t r = container_fd(h) && g_splice[h] ? splice_read(g_splice[h], splice_base, (void *)(uintptr_t)h, (uint8_t *)buf + got, sz - got, (uint64_t)off + got)
++                    : container_fd(h) ? nxrom_read(g_file_container[h],g_container_entry[h],(uint8_t *)buf+got,sz-got,off+got)
+                     : archive_fd(h) ? nxdata_read(g_file_archive[h],g_archive_entry[h]-1,(uint8_t *)buf+got,sz-got,off+got)
+                                   : pread((int)h, (uint8_t *)buf + got, sz - got, off + got);
+         if (r < 0) { if (errno == EINTR) continue;
+@@ -961,7 +971,7 @@ HLE_FORCE("_ZN2nn2fs9WriteFileENS0_10FileHandleElPKvmRKNS0_11WriteOptionE", "fsp
+ }
+ HLE_FORCE("_ZN2nn2fs11GetFileSizeEPlNS0_10FileHandleE", "fsp-srv → fstat(2)", Result, h_fs_GetFileSize, int64_t *out, uint64_t h) {
+     if (!h) return RES_FAIL;
+-    if (container_fd(h)) { nxrom_info info; nxrom_stat(g_file_container[h],g_container_entry[h],&info); *out=(int64_t)info.size; return RES_OK; }
++    if (container_fd(h)) { nxrom_info info; nxrom_stat(g_file_container[h],g_container_entry[h],&info); *out=(int64_t)(g_splice[h] ? g_splice[h]->size : info.size); return RES_OK; }
+     if (archive_fd(h)) { nxdata_info info; nxdata_stat(g_file_archive[h],g_archive_entry[h]-1,&info); *out=(int64_t)info.size; return RES_OK; }
+     struct stat st; if (fstat((int)h, &st)) return err_res("fstat", "fd");
+     *out = st.st_size; return RES_OK;
+@@ -977,7 +987,7 @@ HLE_FORCE("_ZN2nn2fs9FlushFileENS0_10FileHandleE", "fsp-srv; host writes are alr
+ HLE_FORCE("_ZN2nn2fs9CloseFileENS0_10FileHandleE", "fsp-srv → close(2)", void, h_fs_CloseFile, uint64_t h) {
+     if (!h) return;   // the null handle after a failed open (see ReadFile): do not touch fd 0
+     g_fmode[(int)h & 0xffff] = 0; g_fsave[(int)h & 0xffff] = 0;
+-    if (h < 65536) { g_archive_entry[h]=0; g_file_archive[h]=NULL; g_file_container[h]=NULL; g_container_entry[h]=0; }
++    if (h < 65536) { g_archive_entry[h]=0; g_file_archive[h]=NULL; g_file_container[h]=NULL; g_container_entry[h]=0; splice_close(g_splice[h]); g_splice[h]=NULL; }
+     close((int)h); }
+ HLE_FORCE("_ZN2nn2fs15GetFileOpenModeENS0_10FileHandleE", "fsp-srv; the open mode is recorded by the host", int, h_fs_GetFileOpenMode, uint64_t h) { return g_fmode[(int)h & 0xffff]; }
+ 

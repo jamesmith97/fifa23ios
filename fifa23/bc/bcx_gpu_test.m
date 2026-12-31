@@ -11,7 +11,7 @@ int main(int argc, char **argv) { @autoreleasepool {
         enum { W = 40 }; size_t sb = bcx_bytes(kind), nb = in.length / sb, rows = nb / W, row, img; nb = rows * W;
         bcx_layout(kind, W * 4, rows * 4, &row, &img);
         id<MTLBuffer> s = [dev newBufferWithBytes:in.bytes length:in.length options:MTLResourceStorageModeShared], d = [dev newBufferWithLength:img options:MTLResourceStorageModeShared], p = [dev newBufferWithLength:BCX_PARAMS options:MTLResourceStorageModeShared];
-        bcx_params(p.contents, s.gpuAddress, W * sb, W * sb * rows, d.gpuAddress, row, img, W * 4, rows * 4, 1);
+        bcx_params(kind, p.contents, s.gpuAddress, W * sb, W * sb * rows, d.gpuAddress, row, img, W * 4, rows * 4, 1);
         id<MTLCommandBuffer> cb = [q commandBuffer]; id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
         [e setComputePipelineState:ps]; [e setBuffer:p offset:0 atIndex:0]; [e useResource:s usage:MTLResourceUsageRead]; [e useResource:d usage:MTLResourceUsageWrite];
         [e dispatchThreadgroups:bcx_groups(W * 4, rows * 4, 1) threadsPerThreadgroup:BCX_TG]; [e endEncoding]; [cb commit]; [cb waitUntilCompleted];

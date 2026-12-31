@@ -1,0 +1,36 @@
+# Makes the Thai translation from the owner's game files the way the app's build does, on a machine that is free at once. Keeps nothing.
+name: FIFA23 Thai check
+on:
+  push:
+    branches: [main, claude/project-thread-bkpitn, claude/project-thread-bspq93]
+    paths: ['.github/workflows/fifa23-thai.yml', 'fifa23/thai/**']
+permissions:
+  contents: read
+jobs:
+  thai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          git clone -q https://github.com/ohxiaoguang/touchline23 "$RUNNER_TEMP/tl"
+          git -C "$RUNNER_TEMP/tl" checkout -q 229be41
+          cc -shared -fPIC -O2 -D_GNU_SOURCE -Ififa23/thai/linux -o "$RUNNER_TEMP/nxrom.so" "$RUNNER_TEMP/tl/dm/resource/nxrom.c" -lcrypto -lpthread
+          python3 -m venv "$RUNNER_TEMP/venv"; "$RUNNER_TEMP/venv/bin/pip" install -q -r fifa23/thai/requirements.txt
+      - name: Game files
+        run: |
+          sudo mkdir -p /mnt/game && sudo chown "$USER" /mnt/game
+          gh release download game-files-fifa23 --repo jamesmith97/fifa23build --dir /mnt/game --pattern 'Fifa23v1.0_part*.bcut' --pattern 'Fifa23v1.0.3.nsp'
+          bash fifa23/join_parts.sh /mnt/game
+      - name: Thai translation
+        env:
+          KEYS: ${{ secrets.FIFA23_PROD_KEYS }}
+        run: |
+          umask 077; trap 'rm -f "$RUNNER_TEMP/prod.keys"' EXIT; printf '%s\n' "$KEYS" > "$RUNNER_TEMP/prod.keys"; py="$RUNNER_TEMP/venv/bin/python3"
+          "$py" fifa23/thai/pull.py "$RUNNER_TEMP/tl" "$RUNNER_TEMP/nxrom.so" /mnt/game/Fifa23v1.0_partjoined.nsp /mnt/game/Fifa23v1.0.3.nsp "$RUNNER_TEMP/prod.keys" "$RUNNER_TEMP/pulled"
+          bash fifa23/thai/get.sh "$RUNNER_TEMP/thai.csv"
+          "$py" fifa23/thai/make_mod.py "$RUNNER_TEMP/pulled" "$RUNNER_TEMP/thai" "$RUNNER_TEMP/thai.csv"
+          (cd "$RUNNER_TEMP/thai" && find . -type f -exec sha256sum {} +)

@@ -54,8 +54,8 @@ static inline int bx_lerp(int a, int b, int w) { return (a * (64 - w) + b * w + 
 static inline int bx_w(uint bits, uint i) {   // BC6H / BC7 interpolation weights
     return bits == 2u ? int((i * 64u + 1u) / 3u) : bits == 3u ? int((i * 64u + 3u) / 7u) : int((i * 64u + 7u) / 15u);
 }
-// Returns the block's mode (8 for an invalid block, all zero). rot: the channel mode 4/5 interpolates apart (3 alpha); part: the partition number
-static inline int bx_bc7(thread const uint *b, thread int *px, thread int &rot, thread uint &part) {
+// Returns the block's mode (8 for an invalid block, all zero). rot: the channel mode 4/5 interpolates apart (3 alpha); part: the partition number; e: the two ends of each subset
+static inline int bx_bc7(thread const uint *b, thread int *px, thread int *e, thread int &rot, thread uint &part) {
     uint pos = 0u; int m = 0; rot = 3; part = 0u;
     while (m < 8 && !(b[0] >> m & 1u)) m++;
     if (m > 7) { for (int i = 0; i < 64; i++) px[i] = 0; return 8; }
@@ -64,7 +64,7 @@ static inline int bx_bc7(thread const uint *b, thread int *px, thread int &rot, 
     part = bx_get(b, pos, m == 0 ? 4u : ns > 1 ? 6u : 0u);
     uint ro = bx_get(b, pos, m == 4 || m == 5 ? 2u : 0u), isel = bx_get(b, pos, m == 4 ? 1u : 0u);
     uint cb = m == 0 ? 4u : m == 1 ? 6u : m == 2 || m == 4 || m == 7 ? 5u : 7u, ab = m == 4 ? 6u : m == 5 ? 8u : m == 6 ? 7u : m == 7 ? 5u : 0u;
-    int e[24], ne = ns * 2;
+    int ne = ns * 2;
     for (int c = 0; c < 4; c++) for (int i = 0; i < ne; i++) e[i * 4 + c] = c < 3 ? int(bx_get(b, pos, cb)) : ab ? int(bx_get(b, pos, ab)) : 255;
     int pb = m == 0 || m == 3 || m == 6 || m == 7 ? 2 : m == 1 ? 1 : 0;   // p-bits per subset
     if (pb) {
@@ -88,7 +88,7 @@ static inline int bx_bc7(thread const uint *b, thread int *px, thread int &rot, 
         for (int c = 0; c < 4; c++) px[i * 4 + c] = bx_lerp(e[s * 8 + c], e[s * 8 + 4 + c], c < 3 ? wc : wa);
         if (ro) { int t = px[i * 4 + 3]; px[i * 4 + 3] = px[i * 4 + int(ro) - 1]; px[i * 4 + int(ro) - 1] = t; }
     }
-    if (ro) rot = int(ro) - 1;
+    if (ro) { rot = int(ro) - 1; for (int k = 0; k < 2; k++) { int t = e[k * 4 + 3]; e[k * 4 + 3] = e[k * 4 + rot]; e[k * 4 + rot] = t; } }
     return m;
 }
 static inline int bx_sext(int v, int n) { return (v << (32 - n)) >> (32 - n); }
@@ -138,28 +138,25 @@ static inline uint bx_rgb9e5(thread const uint *h) {
 }
 
 // ---------- EAC ----------
-// One BC4 block into one EAC block, two words. EAC has a base, a step and one of 16 rows of eight offsets: every row is tried around the block's range
+// One BC4 block into one EAC block, two words. EAC has a base, a step and one of 16 rows of eight offsets
 static inline void bx_eac(uint lo, uint hi, int sgn, thread uint *o) {
     int p[8], n[8]; float t[8]; float vmin = 1e9f, vmax = -1e9f;
     bx_bc4_pal(lo, sgn, p); for (int i = 0; i < 8; i++) n[i] = 0;
     for (int i = 0; i < 16; i++) n[bx_bc4_idx(lo, hi, i)]++;
     for (int i = 0; i < 8; i++) { t[i] = float(p[i]) * (sgn ? 1023.0f / (127.0f * 35.0f) : 2047.0f / (255.0f * 35.0f)); if (n[i]) { vmin = min(vmin, t[i]); vmax = max(vmax, t[i]); } }
-    float best = 1e30f, half8 = sgn ? 0.0f : 4.0f, cmin = sgn ? -1023.0f : 0.0f, cmax = sgn ? 1023.0f : 2047.0f; int bb = 0, bm = 0, bt = 13;
-    for (int r = 0; r < 16; r++) {
-        int span = k_eac[r * 8 + 7] - k_eac[r * 8 + 3], m0 = int((vmax - vmin) / float(span * 8) + 0.5f);
-        for (int dm = -1; dm <= 1; dm++) {
-            int mu = clamp(m0 + dm, 0, 15); if (dm && mu != m0 + dm) continue;
-            float st = mu ? float(mu * 8) : 1.0f;
-            float mid = ((vmin + vmax) - st * float(k_eac[r * 8 + 7] + k_eac[r * 8 + 3])) * 0.5f - half8; int b0 = int(floor(mid / 8.0f + 0.5f));
-            for (int db = -1; db <= 1; db++) {
-                int ba = clamp(b0 + db, sgn ? -127 : 0, sgn ? 127 : 255); float er = 0.0f, bv = float(ba * 8) + half8;
-                for (int i = 0; i < 8; i++) if (n[i]) {
-                    float d = 1e9f; for (int k = 0; k < 8; k++) d = min(d, abs(clamp(bv + st * float(k_eac[r * 8 + k]), cmin, cmax) - t[i]));
-                    er += d * d * float(n[i]);
-                }
-                if (er < best) { best = er; bb = ba; bm = mu; bt = r; }
-            }
+    float best = 1e30f, half8 = sgn ? 0.0f : 4.0f, cmin = sgn ? -1023.0f : 0.0f, cmax = sgn ? 1023.0f : 2047.0f; int bb = 0, bm = 0, bt = 13, br = 13;
+    for (int j = 0; j < 24; j++) {   // each row once at the step and base its range asks for, then the best row's eight neighbours
+        int r = j < 16 ? j : br, k9 = j < 16 ? 4 : j - 16 + int(j >= 20), dm = k9 / 3 - 1, db = k9 % 3 - 1;
+        int span = k_eac[r * 8 + 7] - k_eac[r * 8 + 3], m0 = int((vmax - vmin) / float(span * 8) + 0.5f), mu = clamp(m0 + dm, 0, 15);
+        float st = mu ? float(mu * 8) : 1.0f;
+        float mid = ((vmin + vmax) - st * float(k_eac[r * 8 + 7] + k_eac[r * 8 + 3])) * 0.5f - half8;
+        int ba = clamp(int(floor(mid / 8.0f + 0.5f)) + db, sgn ? -127 : 0, sgn ? 127 : 255); float er = 0.0f, bv = float(ba * 8) + half8;
+        for (int i = 0; i < 8; i++) if (n[i]) {
+            float d = 1e9f; for (int k = 0; k < 8; k++) d = min(d, abs(clamp(bv + st * float(k_eac[r * 8 + k]), cmin, cmax) - t[i]));
+            er += d * d * float(n[i]);
         }
+        if (er < best) { best = er; bb = ba; bm = mu; bt = r; }
+        if (j == 15) br = bt;
     }
     uint code[8]; float st = bm ? float(bm * 8) : 1.0f, bv = float(bb * 8) + half8;
     for (int i = 0; i < 8; i++) { float d = 1e9f; code[i] = 0u; for (int k = 0; k < 8; k++) { float q = abs(clamp(bv + st * float(k_eac[bt * 8 + k]), cmin, cmax) - t[i]); if (q < d) { d = q; code[i] = uint(k); } } }
@@ -194,7 +191,7 @@ static inline int bx_aw(int lv, int i) {   // ASTC weight i of lv levels, 0..64
     if (lv == 4) return i * 21 + (i > 1 ? 1 : 0);
     int w = lv == 8 ? i * 9 : i << 2 | i >> 2; return w > 32 ? w + 1 : w;
 }
-typedef struct { uint o[4]; float err; } bx_best;
+typedef struct { float err; uint q[16], w[32]; int lv, cr, nc, dual; uint seed; } bx_best;   // the best way found so far, packed once at the end
 
 // Ends of the line through the texels in sel, over channels c0..c1-1
 static inline void bx_fit(thread const int *px, uint sel, int c0, int c1, thread float *a, thread float *b) {
@@ -208,7 +205,7 @@ static inline void bx_fit(thread const int *px, uint sel, int c0, int c1, thread
     }
     int big = c0; for (int c = c0; c < c1; c++) if (cov[c * 5] > cov[big * 5]) big = c;
     for (int c = c0; c < c1; c++) v[c] = cov[big * 4 + c];
-    for (int it = 0; it < 5; it++) {
+    for (int it = 0; it < 3; it++) {
         float w[4], m = 0.0f;
         for (int j = c0; j < c1; j++) { w[j] = 0.0f; for (int k = c0; k < c1; k++) w[j] += cov[j * 4 + k] * v[k]; m = max(m, abs(w[j])); }
         if (m < 1e-6f) break;
@@ -221,14 +218,14 @@ static inline void bx_fit(thread const int *px, uint sel, int c0, int c1, thread
     }
     for (int c = c0; c < c1; c++) { a[c] = clamp(mean[c] + lo * v[c], 0.0f, 255.0f); b[c] = clamp(mean[c] + hi * v[c], 0.0f, 255.0f); }
 }
-// One way to write the block; kept in o when better than what is there.
+// One way to write the block; kept in best when better than what is there.
 // lv: weight levels (3, 4, 8, 16). cr: colour range (-1 for 0..255, else a row of k_cqe). nc: 3 or 4 channels written. dual: the channel with weights of its own, or -1.
 // seed: a two-part pattern (seed | mask << 16), or 0. ends: the starting line, a then b, for each part. skip: texels whose colour does not matter, only their alpha
 static inline void bx_try(thread const int *px, thread const float *ends, int lv, int cr, int nc, int dual, uint seed, uint skip, int refine, thread bx_best &best) {
     float e[16]; for (int i = 0; i < 16; i++) e[i] = ends[i];
     int parts = seed ? 2 : 1, planes = dual >= 0 ? 2 : 1; uint mask = seed >> 16;
     for (int round = 0; round <= refine; round++) {
-        uint q[16]; int d[16], wi[32]; float err = 0.0f;
+        uint q[16]; int d[16], wi[32]; float err = 0.0f; for (int i = 0; i < 16; i++) { q[i] = 0u; wi[i] = 0; wi[16 + i] = 0; }
         for (int p = 0; p < parts; p++) {
             int s0 = 0, s1 = 0;
             for (int k = 0; k < 2; k++) for (int c = 0; c < nc; c++) {
@@ -258,23 +255,9 @@ static inline void bx_try(thread const int *px, thread const float *ends, int lv
         }
         if (nc == 3) for (int i = 0; i < 16; i++) { float x = float(255 - px[i * 4 + 3]); err += x * x; }
         if (err < best.err) {
-            uint o[4], w[4]; for (int i = 0; i < 4; i++) { o[i] = 0u; w[i] = 0u; }
-            uint r = lv == 3 ? 3u : lv == 8 ? 7u : 4u, pos = 0u, wp = 0u, wb = lv == 4 ? 2u : lv == 8 ? 3u : 4u, nw = 16u * uint(planes);
-            bx_put(o, pos, 11u, (r & 1u) << 4 | (r >> 2 & 1u) << 1 | (r >> 1 & 1u) | 2u << 5 | (lv == 16 ? 1u << 9 : 0u) | (dual >= 0 ? 1u << 10 : 0u));
-            uint cem = nc == 3 ? 8u : 12u;
-            if (seed) { bx_put(o, pos, 2u, 1u); bx_put(o, pos, 10u, seed & 1023u); bx_put(o, pos, 6u, cem << 2); }
-            else { bx_put(o, pos, 2u, 0u); bx_put(o, pos, 4u, cem); }
-            uint nq = uint(parts * nc * 2);
-            if (cr == 0) bx_ise(o, pos, q, nq, 6u, 1); else if (cr == 3) bx_ise(o, pos, q, nq, 4u, 1); else if (cr == 4) bx_ise(o, pos, q, nq, 3u, 0);
-            else { uint cb = cr < 0 ? 8u : cr == 1 ? 7u : cr == 2 ? 6u : 4u; for (uint i = 0; i < nq; i++) bx_put(o, pos, cb, q[i]); }
-            uint wu[32]; for (uint i = 0; i < nw; i++) wu[i] = uint(wi[i]);
-            if (lv == 3) bx_ise(w, wp, wu, nw, 0u, 1); else for (uint i = 0; i < nw; i++) bx_put(w, wp, wb, wu[i]);
-            if (dual >= 0) { pos = 128u - wp - 2u; bx_put(o, pos, 2u, uint(dual)); }
-            for (int i = 0; i < 4; i++) {   // weights run from the top bit down
-                uint x = w[3 - i]; x = (x >> 1 & 0x55555555u) | (x & 0x55555555u) << 1; x = (x >> 2 & 0x33333333u) | (x & 0x33333333u) << 2; x = (x >> 4 & 0x0f0f0f0fu) | (x & 0x0f0f0f0fu) << 4;
-                x = (x >> 8 & 0x00ff00ffu) | (x & 0x00ff00ffu) << 8; o[i] |= x >> 16 | x << 16;
-            }
-            for (int i = 0; i < 4; i++) best.o[i] = o[i];
+            for (int i = 0; i < 16; i++) best.q[i] = q[i];
+            for (int i = 0; i < 32; i++) best.w[i] = uint(wi[i]);
+            best.lv = lv; best.cr = cr; best.nc = nc; best.dual = dual; best.seed = seed;
             best.err = err;
         }
         if (round == refine || err == 0.0f) break;
@@ -289,6 +272,24 @@ static inline void bx_try(thread const int *px, thread const float *ends, int lv
                 e[p * 8 + c] = clamp((xa[c] * bb - xb[c] * ab) / det, 0.0f, 255.0f); e[p * 8 + 4 + c] = clamp((xb[c] * aa - xa[c] * ab) / det, 0.0f, 255.0f);
             }
         }
+    }
+}
+static inline void bx_pack(thread const bx_best &best, thread uint *o) {
+    int lv = best.lv, cr = best.cr, nc = best.nc, dual = best.dual, parts = best.seed ? 2 : 1, planes = dual >= 0 ? 2 : 1; uint seed = best.seed;
+    uint w[4]; for (int i = 0; i < 4; i++) { o[i] = 0u; w[i] = 0u; }
+    uint r = lv == 3 ? 3u : lv == 8 ? 7u : 4u, pos = 0u, wp = 0u, wb = lv == 4 ? 2u : lv == 8 ? 3u : 4u, nw = 16u * uint(planes);
+    bx_put(o, pos, 11u, (r & 1u) << 4 | (r >> 2 & 1u) << 1 | (r >> 1 & 1u) | 2u << 5 | (lv == 16 ? 1u << 9 : 0u) | (dual >= 0 ? 1u << 10 : 0u));
+    uint cem = nc == 3 ? 8u : 12u;
+    if (seed) { bx_put(o, pos, 2u, 1u); bx_put(o, pos, 10u, seed & 1023u); bx_put(o, pos, 6u, cem << 2); }
+    else { bx_put(o, pos, 2u, 0u); bx_put(o, pos, 4u, cem); }
+    uint nq = uint(parts * nc * 2);
+    if (cr == 0) bx_ise(o, pos, best.q, nq, 6u, 1); else if (cr == 3) bx_ise(o, pos, best.q, nq, 4u, 1); else if (cr == 4) bx_ise(o, pos, best.q, nq, 3u, 0);
+    else { uint cb = cr < 0 ? 8u : cr == 1 ? 7u : cr == 2 ? 6u : 4u; for (uint i = 0; i < nq; i++) bx_put(o, pos, cb, best.q[i]); }
+    if (lv == 3) bx_ise(w, wp, best.w, nw, 0u, 1); else for (uint i = 0; i < nw; i++) bx_put(w, wp, wb, best.w[i]);
+    if (dual >= 0) { pos = 128u - wp - 2u; bx_put(o, pos, 2u, uint(dual)); }
+    for (int i = 0; i < 4; i++) {   // weights run from the top bit down
+        uint x = w[3 - i]; x = (x >> 1 & 0x55555555u) | (x & 0x55555555u) << 1; x = (x >> 2 & 0x33333333u) | (x & 0x33333333u) << 2; x = (x >> 4 & 0x0f0f0f0fu) | (x & 0x0f0f0f0fu) << 4;
+        x = (x >> 8 & 0x00ff00ffu) | (x & 0x00ff00ffu) << 8; o[i] |= x >> 16 | x << 16;
     }
 }
 static inline void bx_solid(thread const int *px, thread uint *o) {   // one colour: ASTC's void-extent block, 16 bits a channel
@@ -307,19 +308,19 @@ static inline int bx_block(int kind, thread const uint *b, thread uint *o) {
         for (int i = 0; i < 16; i++) { o[i * 2] = hf[i * 3] | hf[i * 3 + 1] << 16; o[i * 2 + 1] = hf[i * 3 + 2] | 0x3c00u << 16; }
         return 32;
     }
-    int px[64], rot = -1, hole = 0; uint part = 0u, skip = 0u; int mode = -1;
+    int px[64], be[24], rot = -1, hole = 0; uint part = 0u, skip = 0u; int mode = -1;
     if (kind <= 2) hole = bx_colour(b[0], b[1], 0, px);
     else if (kind <= 4) {
         bx_colour(b[2], b[3], 1, px);
         if (kind == 3) for (int i = 0; i < 16; i++) px[i * 4 + 3] = int(b[i >> 3] >> (4 * (i & 7)) & 15u) * 17;
         else { int p[8]; bx_bc4_pal(b[0], 0, p); for (int i = 0; i < 16; i++) px[i * 4 + 3] = (p[bx_bc4_idx(b[0], b[1], i)] + 17) / 35; }
-    } else mode = bx_bc7(b, px, rot, part);
+    } else mode = bx_bc7(b, px, be, rot, part);
     if (kind == 1) for (int i = 0; i < 16; i++) px[i * 4 + 3] = 255;
     if (kind == 2 && hole) for (int i = 0; i < 16; i++) if (!px[i * 4 + 3]) skip |= 1u << i;
     int solid = 1, opaque = 1, flata = 1;
     for (int i = 0; i < 16; i++) { opaque &= int(px[i * 4 + 3] == 255); flata &= int(px[i * 4 + 3] == px[3]); for (int c = 0; c < 4; c++) solid &= int(px[i * 4 + c] == px[c]); }
     if (solid) { bx_solid(px, o); return 4; }
-    bx_best best; best.err = 1e30f; for (int i = 0; i < 4; i++) best.o[i] = 0u;
+    bx_best best; best.err = 1e30f; best.lv = 4; best.cr = -1; best.nc = 3; best.dual = -1; best.seed = 0u; for (int i = 0; i < 16; i++) best.q[i] = 0u; for (int i = 0; i < 32; i++) best.w[i] = 0u;
     float e[16]; for (int i = 0; i < 16; i++) e[i] = 255.0f;
     int bc1 = int(kind <= 2);
     if (bc1 && !(kind == 1 && hole)) {   // the block's own two ends and three or four even steps are an ASTC block as they are
@@ -327,32 +328,36 @@ static inline int bx_block(int kind, thread const uint *b, thread uint *o) {
         for (int i = 0; i < 3; i++) { e[i] = float(c[i]); e[4 + i] = float(c[4 + i]); }
         if (!hole) bx_try(px, e, four ? 4 : 3, -1, 3, -1, 0u, 0u, 0, best);
         else { e[3] = 0.0f; e[7] = 255.0f; bx_try(px, e, 3, 1, 4, 3, 0u, skip, 0, best); }
-        for (int i = 0; i < 4; i++) o[i] = best.o[i];
+        bx_pack(best, o);
         return 4;
     }
-    int nc = opaque ? 3 : 4;
-    bx_fit(px, 0xffffu, 0, nc, e, e + 4);
-    if (opaque) {
-        bx_try(px, e, 4, -1, 3, -1, 0u, 0u, 1, best); bx_try(px, e, 8, -1, 3, -1, 0u, 0u, 1, best); bx_try(px, e, 16, 0, 3, -1, 0u, 0u, 1, best);
-    } else {
-        bx_try(px, e, 4, -1, 4, -1, 0u, 0u, 1, best); bx_try(px, e, 8, 0, 4, -1, 0u, 0u, 1, best); bx_try(px, e, 16, 3, 4, -1, 0u, 0u, 1, best);
-    }
-    if (best.err > 16.0f && ((!opaque && !flata) || (rot >= 0 && rot < 3))) {   // one channel on weights of its own
-        int dc = rot >= 0 ? rot : 3; float g[16]; for (int i = 0; i < 16; i++) g[i] = 255.0f;
-        if (dc == 3) bx_fit(px, 0xffffu, 0, 3, g, g + 4);
-        else { int t[64]; for (int i = 0; i < 64; i++) t[i] = px[i]; for (int i = 0; i < 16; i++) t[i * 4 + dc] = 0; bx_fit(t, 0xffffu, 0, 4, g, g + 4); }
-        g[dc] = 255.0f; g[4 + dc] = 0.0f; for (int i = 0; i < 16; i++) { g[dc] = min(g[dc], float(px[i * 4 + dc])); g[4 + dc] = max(g[4 + dc], float(px[i * 4 + dc])); }
-        bx_try(px, g, 4, 3, 4, dc, 0u, 0u, 1, best); bx_try(px, g, 3, 1, 4, dc, 0u, 0u, 1, best);
-    }
-    if (best.err > 32.0f && mode >= 0 && (mode < 4 || mode == 7)) {   // two parts, along the block's own pattern or the ASTC pattern nearest to it
-        int three = int(mode == 0 || mode == 2);
-        for (int k = 0; k < (three ? 3 : 1); k++) {
-            uint s = three ? k_s3[part * 3u + uint(k)] : k_s2[part]; float g[16]; for (int i = 0; i < 16; i++) g[i] = 255.0f;
-            bx_fit(px, ~(s >> 16) & 0xffffu, 0, nc, g, g + 4); bx_fit(px, s >> 16, 0, nc, g + 8, g + 12);
-            if (opaque) { bx_try(px, g, 4, 4, 3, -1, s, 0u, 1, best); bx_try(px, g, 3, 2, 3, -1, s, 0u, 1, best); bx_try(px, g, 8, 5, 3, -1, s, 0u, 1, best); }
-            else bx_try(px, g, 4, 5, 4, -1, s, 0u, 1, best);
+    // BC2, BC3 and BC7: two layouts a block, chosen by how the block was written and starting from the ends it holds. Every block of a SIMD group makes the same two calls, whatever
+    // its mode: trying each layout on each block (up to 14 calls) kept an A16 busy for seconds while a menu streamed its textures in
+    int nc = opaque ? 3 : 4, dc = rot >= 0 && rot < 3 ? rot : !opaque && !flata && (kind <= 4 || mode == 4 || mode == 5) ? 3 : -1;
+    int two = int(mode == 1 || mode == 3 || mode == 7), three = int(mode == 0 || mode == 2); uint seed = 0u;
+    if (kind <= 4) { bx_bc1_ends(b[2] & 0xffffu, be); bx_bc1_ends(b[2] >> 16, be + 4); be[3] = px[3]; be[7] = px[3]; }
+    if (three) {   // the two subsets whose colours are nearest share a part
+        int bd = 1 << 30, k = 0;
+        for (int i = 0; i < 3; i++) {
+            int x = (i + 1) % 3, y = (i + 2) % 3, d = 0; for (int c = 0; c < 3; c++) { int t = be[x * 8 + c] + be[x * 8 + 4 + c] - be[y * 8 + c] - be[y * 8 + 4 + c]; d += t * t; }
+            if (d < bd) { bd = d; k = i; }
         }
+        seed = k_s3[part * 3u + uint(k)];
+    } else if (two) seed = k_s2[part];
+    if (dc >= 0) {   // a channel with weights of its own: its ends are its range
+        nc = 4; int lo = 255, hi = 0; for (int i = 0; i < 16; i++) { lo = min(lo, px[i * 4 + dc]); hi = max(hi, px[i * 4 + dc]); }
+        be[dc] = lo; be[4 + dc] = hi;
     }
-    for (int i = 0; i < 4; i++) o[i] = best.o[i];
+    for (int i = 0; i < 8; i++) e[i] = float(be[i]);
+    if (kind == 1) bx_fit(px, 0xffffu, 0, 3, e, e + 4);   // black for its fourth colour: off the line of its ends
+    if (seed) for (int p = 0; p < 2; p++) bx_fit(px, p ? seed >> 16 : ~(seed >> 16) & 0xffffu, 0, nc, e + p * 8, e + p * 8 + 4);
+    int fine = int(mode == 6 || mode == 4);
+    for (int t = 0; t < 2 && best.err > 0.0f; t++) {
+        int lv = dc >= 0 ? (t ? 3 : 4) : seed ? (nc == 4 ? 4 : t ? 8 : 4) : fine ? (t ? 16 : 8) : t ? 8 : 4;
+        int cr = dc >= 0 ? (t ? 1 : 3) : seed ? (nc == 4 ? 5 : t ? 5 : 4) : nc == 4 ? (lv == 4 ? -1 : lv == 8 ? 0 : 3) : lv == 16 ? 0 : -1;
+        if (t && seed && nc == 4) { bx_fit(px, 0xffffu, 0, nc, e, e + 4); seed = 0u; lv = 8; cr = 0; }
+        bx_try(px, e, lv, cr, nc, dc, seed, 0u, 1, best);
+    }
+    bx_pack(best, o);
     return 4;
 }

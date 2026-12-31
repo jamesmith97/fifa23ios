@@ -1,0 +1,221 @@
+diff --git a/dm/games/settings.tsv b/dm/games/settings.tsv
+index 35413ec..d63d5ca 100644
+--- a/dm/games/settings.tsv
++++ b/dm/games/settings.tsv
+@@ -17,6 +17,7 @@ DM_PRESENT_UPSCALE	choice	off=Standard,metalfx=MetalFX	off	always	Game	Upscaling
+ DM_LANG	choice	languages	build:DM_LANG	languages>1	Game	Game language		level=basic
+ DM_FULLSCREEN	choice	0=Window,1=Fullscreen	0	platform:mac	Game	Display mode		level=basic
+ DM_PICTURE_FIT	choice	fit=Fit,fill=Fill,stretch=Stretch	fit	platform:ios	Game	Picture	Fill crops the game's 16:9 picture to cover the screen.
++DM_TV	choice	0=Mirror,1=Smooth,2=Low lag	2	platform:ios	Game	Picture on a TV	Full screen on the TV by cable or AirPlay; the phone keeps the buttons.
+ DM_FRAMEGEN	toggle	-	1	platform:ios	Game	Smoother 30 fps scenes	Shows a made picture between two frames where the game holds 30.
+ DM_PIC_LOOK	choice	natural=Natural,vivid=Vivid,extra=Extra vivid,custom=Custom	natural	platform:ios	Game	Colours
+ DM_PIC_BRIGHT	range	0.5:1.5:0.05	1.0	platform:ios	Game	Brightness		needs=DM_PIC_LOOK=custom
+diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
+index 5edc4cc..ed6e135 100644
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -8623,6 +8623,15 @@ static double g_link_it_tin;   // Enqueue time of the frame the display-link cal
+ static double g_link_vperiod, g_link_vhalf;   // virtual ticks (link_range): seconds per counted tick (0 = every callback is a tick) and half a refresh of the screen
+ static int g_link_mode;
+ #include "framegen.h"
++static _Atomic int g_tv_want;   // mtl_present_tv
++static void __attribute__((unused)) tv_lag(double ms) {   // on a TV: from the game handing over a frame to that frame on the screen, as the system reports it
++    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static double sum, lo, hi; static int n;
++    pthread_mutex_lock(&mu);
++    if (!n) { sum = hi = 0; lo = 1e9; }
++    sum += ms; if (ms < lo) lo = ms; if (ms > hi) hi = ms;
++    if (++n == 600) { MLOG("TV: a frame is on the screen %.1f ms after the game hands it over (min %.1f, max %.1f, 600 frames)", sum / n, lo, hi); n = 0; }
++    pthread_mutex_unlock(&mu);
++}
+ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t ticket, const int crop[4], id<CAMetalDrawable> supplied, double target_ts) {
+     if (g_present_stall_ns) { struct timespec ts = {0, (long)g_present_stall_ns}; nanosleep(&ts, NULL); }
+     g_present_n++;
+@@ -8684,6 +8693,7 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
+     present_pipeline(layer.pixelFormat);   // Same as the original path: the first frame compiles the pipeline before taking the drawable
+     if (g_grab_cb) grab_present(src, crop, layer.drawableSize);   // Game picture needed by the whole-window screenshot (peek without the lock first; the real take locks inside the function)
+     uint64_t dt0 = now_ns();
++    if (!supplied) { NSUInteger most = atomic_load(&g_tv_want) == 2 ? 2 : 3; if (layer.maximumDrawableCount != most) layer.maximumDrawableCount = most; }
+     id<CAMetalDrawable> dr = supplied ? supplied : [layer nextDrawable];
+     if (!supplied) g_drawable_ns += now_ns() - dt0;
+     if (!dr) return 0;
+@@ -8729,10 +8739,12 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
+ #if TARGET_OS_SIMULATOR   // The iOS simulator SDK has no presentation-time callback and no minimum display duration (used only for picture acceptance, display-link ticks are not counted)
+     m4_show(dr, cb, 0);
+ #else
++    double tin = atomic_load(&g_tv_want) ? g_link_it_tin : 0;
+     uint64_t pn = ticket;   // Record the present time by the game's present sequence number (ticket number): hle's present statistics are taken by "the game's nth present"; in the display link path the actual present count != the game's present count (old frames get merged and dropped)
+     [dr addPresentedHandler:^(id<MTLDrawable> d) {   // Actual presentation time (the time this frame is really put on screen, CACurrentMediaTime base)
+         CFTimeInterval tt = d.presentedTime;
+         g_pres[pn % PRING] = (pres_ent){pn, tt > 0 ? tt : -1};
++        if (tin > 0 && tt > tin) tv_lag((tt - tin) * 1000);
+     }];
+     // Each frame is displayed for at least one present period: when the GPU completion time jitters around a 120 Hz refresh boundary, the paired "25 ms + 8.33 ms" stutter no longer appears
+     m4_show(dr, cb, target_ts > 0 ? 0 : period);
+@@ -8842,6 +8854,10 @@ static CAFrameRateRange link_range(int mode) {
+     g_link_vperiod = 0;
+     return mode == 3 ? CAFrameRateRangeMake(30, 30, 30) : mode == 2 ? CAFrameRateRangeMake(60, 120, 120) : CAFrameRateRangeMake(60, 60, 60);
+ }
++// The picture went to a TV, came back from one, or the way it goes there changed (iOS front end, pes_tv.h). 0: the phone; 1: a TV through the display link; 2: a TV with the shortest queue: frames
++// go out as soon as they are drawn, two drawables (one shown, one next), where the link takes a frame about two refreshes ahead. The link is made anew each time: it belongs to the old screen
++static int g_tv;   // the way in use (the game's thread, link_sync)
++void mtl_present_tv(int mode) { atomic_store(&g_tv_want, mode); }
+ static int g_link_mode = 1;   // Current mode of the display link object: 1 / 2 same as g_dm_present_link, 3 = power-saving mode 30 Hz
+ static void *link_main(void *arg) {   // Display link thread: started when switching to display-link mode, exits when switching back to 0
+     (void)arg;
+@@ -8850,6 +8866,7 @@ static void *link_main(void *arg) {   // Display link thread: started when switc
+     CAMetalLayer *layer = (__bridge CAMetalLayer *)front_metal_layer();
+     pthread_mutex_lock(&g_pq_mu); g_link_owns_layer = 1; while (g_classic_busy) pthread_cond_wait(&g_pq_cv, &g_pq_mu); pthread_mutex_unlock(&g_pq_mu);   // Wait for the present thread to finish handing over the frame it holds
+     NvMetalDisplayLinkDelegate *delegate = [NvMetalDisplayLinkDelegate new];
++    if (layer.maximumDrawableCount != 3) layer.maximumDrawableCount = 3;
+     CAMetalDisplayLink *link = [[CAMetalDisplayLink alloc] initWithMetalLayer:layer];
+     link.preferredFrameRateRange = link_range(g_link_mode);
+     link.preferredFrameLatency = g_present_latency;
+@@ -8861,7 +8878,10 @@ static void *link_main(void *arg) {   // Display link thread: started when switc
+     return NULL;
+ }
+ static void link_sync(void) {   // Called every frame by the game's present thread: aligns the display link object's state to g_dm_present_link and the power-saving mode (can change at run time)
+-    static int applied; int want = g_dm_present_link;
++    static int applied, again; int want = g_dm_present_link;
++    int tv = atomic_load(&g_tv_want); if (tv != g_tv) { MLOG("present: screen way %d → %d (0 phone, 1 TV by the display link, 2 TV with the shortest queue)", g_tv, tv); g_tv = tv; again = applied != 0; }
++    if (tv == 2 && want >= 0 && want <= 2) want = 0;
++    else if (again) { if (g_link) { again = 0; want = 0; } }   // off now, on again at the next frame
+     if (want < 0 || want > 2) { g_dm_present_link = applied == 3 ? 1 : applied; return; }
+     if (want && mtl_fps_target() == 30) want = 3;   // Power-saving mode: display link at 30 Hz
+     if (want) front_screen_match(want == 3 ? 30 : want == 2 ? 120 : 60);
+@@ -8909,7 +8929,7 @@ static void *present_main(void *arg) {
+         pthread_mutex_lock(&g_pq_mu);
+         while (g_pq_read == g_pq_in || g_link_owns_layer) pthread_cond_wait(&g_pq_cv, &g_pq_mu);   // In display-link mode the display-link callback takes them; an empty queue is judged by "taken"; "done" has to wait for the feedback of the present submit and lags behind taken
+         pq_item it = g_pq[g_pq_read % PQ];
+-        uint64_t ticket = ++g_pq_read; g_classic_busy = 1;
++        uint64_t ticket = ++g_pq_read; g_classic_busy = 1; g_link_it_tin = it.t_in;
+         pthread_mutex_unlock(&g_pq_mu);
+         int submitted;
+         ext_wait(it.ev_val);
+diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
+index 86fbd84..44ee1cc 100644
+--- a/dm/ios/Sources/DmGamepad.m
++++ b/dm/ios/Sources/DmGamepad.m
+@@ -30,6 +30,7 @@
+ #include "front.h"
+ #include "game_profile.h"
+ #include "haptics_apple.h"
++#include "pad_slots.h"
+ #include "pes_picture.h"
+ 
+ enum { B_A = 0, B_B, B_X, B_Y, B_LS, B_RS, B_L, B_R, B_ZL, B_ZR, B_PLUS, B_MINUS, B_LEFT, B_UP, B_RIGHT, B_DOWN, B_N };
+@@ -707,8 +708,13 @@ static void placeWord(CATextLayer *t, CGPoint c, CGFloat fs) {   // a taller box
+ 
+ // ---- Physical controllers ----
+ static int32_t axis(float v) { return (int32_t)(fmaxf(-1.f, fminf(1.f, v)) * 32767); }
++// Each controller is a player of its own, as on the Mac (front_mac.m): the first is player 1 together with the touch buttons, the next player 2, up to 8; one that comes back gets
++// its player again (pad_slots.h). All on the main queue, where GameController calls
++static pad_slots g_slots;
++static GCController *g_held[DM_PLAYERS];   // the controller of each slot
+ static void read_pad(GCExtendedGamepad *g) {
+-    dm_haptics_apple_controller(0, g.controller);
++    int p = pad_slot_of(&g_slots, (__bridge const void *)g.controller); if (p < 0) return;
++    dm_haptics_apple_controller(p, g.controller);
+     uint64_t m = 0;
+     #define K(btn, bit) if (btn.isPressed) m |= 1ull << bit
+     K(g.buttonB, B_A); K(g.buttonA, B_B); K(g.buttonY, B_X); K(g.buttonX, B_Y);   // by position: right A, bottom B, top X, left Y
+@@ -717,19 +723,35 @@ static void read_pad(GCExtendedGamepad *g) {
+     if (g.leftThumbstickButton) K(g.leftThumbstickButton, B_LS); if (g.rightThumbstickButton) K(g.rightThumbstickButton, B_RS);
+     K(g.dpad.left, B_LEFT); K(g.dpad.up, B_UP); K(g.dpad.right, B_RIGHT); K(g.dpad.down, B_DOWN);
+     #undef K
++    if (p > 0) { dm_pad_set_player(p, m, axis(g.leftThumbstick.xAxis.value), axis(g.leftThumbstick.yAxis.value), axis(g.rightThumbstick.xAxis.value), axis(g.rightThumbstick.yAxis.value)); return; }
+     pthread_mutex_lock(&g_mu);
+     g_pad_btn = m; g_pad_lx = axis(g.leftThumbstick.xAxis.value); g_pad_ly = axis(g.leftThumbstick.yAxis.value);
+     g_pad_rx = axis(g.rightThumbstick.xAxis.value); g_pad_ry = axis(g.rightThumbstick.yAxis.value);
+     pthread_mutex_unlock(&g_mu);
+     publish();
+ }
++static void release_pad(int p) {   // nothing stays pressed
++    if (p > 0) { dm_pad_set_player(p, 0, 0, 0, 0, 0); return; }
++    pthread_mutex_lock(&g_mu); g_pad_btn = 0; g_pad_lx = g_pad_ly = g_pad_rx = g_pad_ry = 0; pthread_mutex_unlock(&g_mu); publish();
++}
+ - (void)padsChanged {
+-    BOOL any = NO;
+-    for (GCController *c in GCController.controllers) if (c.extendedGamepad) {
+-        any = YES; c.extendedGamepad.valueChangedHandler = ^(GCExtendedGamepad *g, GCControllerElement *el) { (void)el; read_pad(g); };
+-        read_pad(c.extendedGamepad);
++    NSArray<GCController *> *now = GCController.controllers; BOOL any = NO;
++    for (int p = 0; p < DM_PLAYERS; p++) if (g_held[p] && ![now containsObject:g_held[p]]) {
++        NSLog(@"controller '%@' gone: player %d is free", g_held[p].vendorName, p + 1);
++        g_held[p].extendedGamepad.valueChangedHandler = nil; dm_haptics_apple_controller(p, nil);
++        pad_slot_free(&g_slots, (__bridge const void *)g_held[p]); g_held[p] = nil; release_pad(p);
++    }
++    for (GCController *c in now) if (c.extendedGamepad) {
++        int p = pad_slot_of(&g_slots, (__bridge const void *)c);
++        if (p < 0) {
++            p = pad_slot_take(&g_slots, (__bridge const void *)c, c.vendorName.UTF8String); if (p < 0) continue;   // eight are in use
++            g_held[p] = c; c.playerIndex = p < 4 ? (GCControllerPlayerIndex)p : GCControllerPlayerIndexUnset;   // its light
++            NSLog(@"controller '%@': player %d", c.vendorName, p + 1);
++            c.extendedGamepad.valueChangedHandler = ^(GCExtendedGamepad *g, GCControllerElement *el) { (void)el; read_pad(g); };
++        }
++        any = YES; read_pad(c.extendedGamepad);
+     }
+-    if (!any) { dm_haptics_apple_controller(0, nil); pthread_mutex_lock(&g_mu); g_pad_btn = 0; g_pad_lx = g_pad_ly = g_pad_rx = g_pad_ry = 0; pthread_mutex_unlock(&g_mu); publish(); }
++    dm_pad_players(pad_slot_mask(&g_slots));
+     dispatch_async(dispatch_get_main_queue(), ^{ self->_padOff = !dm_touch_pad_visible(self->_showControls, any); self->_controls.hidden = self->_padOff; if (self->_padOff) [self setEditing:NO]; [self reset]; });
+ }
+ @end
+@@ -748,6 +770,6 @@ UIView *dm_gamepad_view(CGRect frame) { DmGamepad *v = [[DmGamepad alloc] initWi
+ @end
+ int dm_gamepad_setting(const char *env, int on) { return [g_view change:env to:on != 0]; }
+ void dm_gamepad_reset(void) {   // On resign active: release everything (a key held while switching away and released in background gets no "release")
+-    dispatch_async(dispatch_get_main_queue(), ^{ [g_view reset]; });
++    dispatch_async(dispatch_get_main_queue(), ^{ [g_view reset]; for (int p = 1; p < DM_PLAYERS; p++) if (g_held[p]) release_pad(p); });
+     pthread_mutex_lock(&g_mu); g_pad_btn = 0; g_shake_btn = 0; g_pad_lx = g_pad_ly = g_pad_rx = g_pad_ry = 0; pthread_mutex_unlock(&g_mu); publish();
+ }
+diff --git a/dm/ios/Sources/front_ios.m b/dm/ios/Sources/front_ios.m
+index 4ec44cd..8777bf8 100644
+--- a/dm/ios/Sources/front_ios.m
++++ b/dm/ios/Sources/front_ios.m
+@@ -56,6 +56,7 @@ static PesHud *front_ios_hud(int always);
+ - (void)startGame;
+ @end
+ static DmRootVC *g_root;
++#include "pes_tv.h"
+ static void launcher_done(void) { [g_root startGame]; }
+ @implementation DmRootVC
+ - (void)viewDidLoad {
+@@ -92,13 +93,14 @@ static void launcher_done(void) { [g_root startGame]; }
+     }
+     [self.view setNeedsLayout]; [self.view layoutIfNeeded];
+     UIApplication.sharedApplication.idleTimerDisabled = YES;
++    tv_start(self);
+     front_ios_boot();
+ }
+ - (void)viewDidLayoutSubviews {
+     [super viewDidLayoutSubviews];
+     CGRect b = self.view.bounds; if (!self.game) return;
+     double r[4]; pic_rect(b.size.width, b.size.height, r);   // 16:9 inside the whole screen, or over all of it (DM_PICTURE_FIT)
+-    self.game.frame = CGRectMake(r[0], r[1], r[2], r[3]);
++    if (self.game.superview == self.view) self.game.frame = CGRectMake(r[0], r[1], r[2], r[3]);   // not while it is on a TV
+     if (self.hud) self.hud.frame = pes_hud_frame(b, self.view.safeAreaInsets);
+ }
+ - (void)viewDidAppear:(BOOL)a {
+@@ -143,7 +145,8 @@ static PesHud *front_ios_hud(int always) {
+ void dm_setting_live(const char *env, const char *value) {
+     int on = atoi(value);
+     if (!strcmp(env, "DM_PIC_OFF")) { g_pic_off = on; return; }   // held to compare
+-    if (pic_setting(env, value)) { if (!strcmp(env, "DM_PICTURE_FIT")) [g_root.view setNeedsLayout]; }
++    if (pic_setting(env, value)) { if (!strcmp(env, "DM_PICTURE_FIT")) { [g_root.view setNeedsLayout]; [g_tv_window.rootViewController.view setNeedsLayout]; } }
++    else if (!strcmp(env, "DM_TV")) tv_set(on);
+     else if (!strcmp(env, "DM_HUD")) {
+         if (on && !g_root.hud) { g_root.hud = front_ios_hud(1); [g_root.view insertSubview:g_root.hud aboveSubview:g_root.pad]; [g_root.view setNeedsLayout]; }
+         g_root.hud.hidden = !on;
+diff --git a/dm/ios/Sources/main.m b/dm/ios/Sources/main.m
+index 4831374..44707f3 100644
+--- a/dm/ios/Sources/main.m
++++ b/dm/ios/Sources/main.m
+@@ -127,6 +127,9 @@ int front_ios_boot_ok(void) { return g_boot_ok; }
+ @end
+ @implementation App
+ - (UISceneConfiguration *)application:(UIApplication *)a configurationForConnectingSceneSession:(UISceneSession *)s options:(UISceneConnectionOptions *)o {
++    if ([s.role isEqualToString:UIWindowSceneSessionRoleExternalDisplayNonInteractive]) {   // a TV, before iOS 27 (pes_tv.h)
++        UISceneConfiguration *c = [[UISceneConfiguration alloc] initWithName:nil sessionRole:s.role]; c.delegateClass = NSClassFromString(@"DmTVScene"); return c;
++    }
+     return [[UISceneConfiguration alloc] initWithName:@"Default" sessionRole:s.role];
+ }
+ @end
