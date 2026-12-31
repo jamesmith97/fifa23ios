@@ -32,9 +32,9 @@ xcrun simctl install "$dev" "$app"
 SIMCTL_CHILD_TV_BACK=1 xcrun simctl launch --stderr="$out/tv.log" "$dev" $id; sleep 5
 xcrun simctl help 2>&1 | grep -iE 'display|io |ui ' || true; xcrun simctl help io 2>&1 | grep -i display | head || true
 name=$(basename "$sim" .app)
-if [ "$name" = DeviceHub ]; then
-  limit 20 osascript -e 'tell application "System Events" to get name of every process whose background only is false' || true
-  limit 40 osascript -e 'tell application "System Events" to tell (first process whose name contains "Hub")' -e 'set out to name of every window & linefeed' -e 'repeat with b in menu bar items of menu bar 1' -e 'repeat with m in menu items of menu 1 of b' -e 'set out to out & (name of b) & " > " & (name of m)' -e 'if exists menu 1 of m then set out to out & " > " & ((name of every menu item of menu 1 of m) as text)' -e 'set out to out & linefeed' -e 'end repeat' -e 'end repeat' -e 'return out' -e 'end tell' || true
+if [ "$name" = DeviceHub ]; then   # no way found to plug a display into it from a script: here the app only has to run with its offer of a TV scene made. A real TV on iOS 27 stays untested
+  sleep 10; xcrun simctl shutdown "$dev"; cut -c12-300 "$out/tv.log" | head -20
+  grep -q 'tick 240' "$out/tv.log"; echo "NOT TESTED: a display on iOS 27"; exit 0
 fi
 limit 15 osascript -e "tell application \"System Events\" to tell process \"$name\" to get name of every menu item of menu 1 of every menu bar item of menu bar 1" || true
 limit 15 osascript -e "tell application \"System Events\" to tell process \"$name\" to click (first menu item of menu 1 of menu item \"External Displays\" of menu 1 of menu bar item \"I/O\" of menu bar 1 whose name contains \"1080\")" || true
