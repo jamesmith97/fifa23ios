@@ -11,7 +11,8 @@ static struct {
 static _Atomic int g_mf_on = -1, g_mf_room, g_mf_busy[FG_SLOTS]; static _Atomic uint64_t g_mf_us, g_mf_us_n;
 void mtl_set_framegen(int on) { g_mf_on = on; }                 // the player's switch; holds from the next frame
 void mtl_framegen_room(int room) { g_mf_room = room; }          // hle_nvn.c, once a frame: whether this scene is one to fill in and the GPU has time for it
-static int fg_on(void) { if (g_mf_on < 0) { const char *e = getenv("DM_FRAMEGEN"); g_mf_on = !e || atoi(e); } return g_mf_on; }
+static _Atomic int g_mf_hot; void mtl_set_heat(int low) { g_mf_hot = low; }   // the phone is hot: none are made (front_ios.m heat_tick)
+static int fg_on(void) { if (g_mf_on < 0) { const char *e = getenv("DM_FRAMEGEN"); g_mf_on = !e || atoi(e); } return g_mf_on && !g_mf_hot; }
 static void fg_compile(void) {   // off the display link's thread: takes tens of milliseconds
     g_mf.ready = 1;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{

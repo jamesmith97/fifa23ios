@@ -53,6 +53,9 @@ git apply "$here/metal3/metal3.patch"
 # The game on a TV over its whole screen, and each controller a player of its own
 cp "$here/tv/pes_tv.h" dm/ios/Sources/
 git apply "$here/tv/tv.patch"
+# Less load while the phone is hot
+cp "$here/heat/heat.h" dm/ios/Sources/
+git apply "$here/heat/heat.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
         NSPhotoLibraryAddUsageDescription: "บันทึกรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
 grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml

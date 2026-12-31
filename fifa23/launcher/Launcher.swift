@@ -212,6 +212,7 @@ private let settingNames: [String: String] = [
     "DM_PIC_LOOK": "โทนภาพ", "DM_PIC_BRIGHT": "ความสว่าง", "DM_PIC_CONTRAST": "คอนทราสต์", "DM_PIC_COLOUR": "ความสดของสี",
     "DM_PIC_WARM": "โทนเย็น/อุ่น", "DM_PIC_SHARP": "ความคม", "DM_ANISO": "ความชัดพื้นสนามไกล ๆ", "DM_GEAR": "ปุ่มฟันเฟืองขณะเล่น",
     "DM_TV": "เมื่อต่อทีวี", "DM_FRAMEGEN": "เสริมเฟรมในรีเพลย์/คัตซีนให้ลื่น",
+    "DM_HEAT": "ลดภาระเองเมื่อเครื่องร้อน",
 ]
 private let optionNames: [String: String] = [
     "Mirror": "สะท้อนจอ", "Smooth": "ลื่น", "Low lag": "หน่วงต่ำ",

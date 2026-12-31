@@ -96,6 +96,9 @@ jobs:
       - name: The choice between 30 and 60 fps
         if: always()
         run: clang -Wall -Wextra -Werror fifa23/fps/test.c -o "$RUNNER_TEMP/fps_test" && "$RUNNER_TEMP/fps_test"
+      - name: Less load while the phone is hot
+        if: always()
+        run: clang -Wall -Wextra -Werror fifa23/heat/test.c -o "$RUNNER_TEMP/heat_test" && "$RUNNER_TEMP/heat_test"
       - name: Picture settings, on the CPU and the GPU
         if: always()
         run: clang -Wall -Wextra -Werror -fobjc-arc fifa23/picture/test.m -framework Foundation -framework Metal -framework CoreGraphics -o "$RUNNER_TEMP/pic_test" && "$RUNNER_TEMP/pic_test"

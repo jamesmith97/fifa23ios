@@ -1,0 +1,161 @@
+diff --git a/dm/games/settings.tsv b/dm/games/settings.tsv
+index d63d5ca..4369640 100644
+--- a/dm/games/settings.tsv
++++ b/dm/games/settings.tsv
+@@ -19,6 +19,7 @@ DM_FULLSCREEN	choice	0=Window,1=Fullscreen	0	platform:mac	Game	Display mode		lev
+ DM_PICTURE_FIT	choice	fit=Fit,fill=Fill,stretch=Stretch	fit	platform:ios	Game	Picture	Fill crops the game's 16:9 picture to cover the screen.
+ DM_TV	choice	0=Mirror,1=Smooth,2=Low lag	2	platform:ios	Game	Picture on a TV	Full screen on the TV by cable or AirPlay; the phone keeps the buttons.
+ DM_FRAMEGEN	toggle	-	1	platform:ios	Game	Smoother 30 fps scenes	Shows a made picture between two frames where the game holds 30.
++DM_HEAT	toggle	-	1	platform:ios	Performance	Lower load when hot	720p and no made frames until the phone cools down.
+ DM_PIC_LOOK	choice	natural=Natural,vivid=Vivid,extra=Extra vivid,custom=Custom	natural	platform:ios	Game	Colours
+ DM_PIC_BRIGHT	range	0.5:1.5:0.05	1.0	platform:ios	Game	Brightness		needs=DM_PIC_LOOK=custom
+ DM_PIC_CONTRAST	range	0.5:1.5:0.05	1.0	platform:ios	Game	Contrast		needs=DM_PIC_LOOK=custom
+diff --git a/dm/gfx/nvn/hle_nvn.c b/dm/gfx/nvn/hle_nvn.c
+index 67b4ba1..244ca91 100644
+--- a/dm/gfx/nvn/hle_nvn.c
++++ b/dm/gfx/nvn/hle_nvn.c
+@@ -1535,13 +1535,15 @@ static _Atomic int g_fs_k;   // the hold presentation follows (0 = not decided y
+ // FIFA 23 asks for present interval 2 (30 fps) in its menus with players in them, replays and close-ups, and 1 in a match. With the launcher's frame rate at 60 those scenes are shown at 1
+ // while the GPU has time for it. A second of light frames raises the rate; frames that do not fit lower it again, for longer each time, so that a heavy scene stays at an even 30
+ static _Atomic int g_f60_up;   // 1: the game's interval 2 is presented at 1
++static _Atomic int g_heat_low;   // 1: the phone is hot and the load is lowered (front_ios.m heat_tick)
++void nvn_set_heat(int low) { atomic_store(&g_heat_low, low); }
+ static int f60_want(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_FPS_TARGET"); v = !fps_step_cap() && e && !strcmp(e, "60"); if (v) LOG("[nvn] scenes the game holds at 30 fps run at 60 while the GPU has time (DM_FPS_TARGET=60)"); } return v; }
+ #include "nvn_f60.h"
+ #include "framegen_room.h"
+ void mtl_framegen_room(int room);   // framegen.h
+ static void f60_frame(int itv, double gpu, double frame) {   // the present thread, once a frame: the interval the game asks for, the last GPU time known and this frame's length in ms
+     static f60_t st; static fgr_t room;
+-    int was = st.up, up = f60_want() ? f60_step(&st, itv, gpu, frame) : 0;
++    int was = st.up, up = f60_want() ? f60_step(&st, atomic_load(&g_heat_low) ? 1 : itv, gpu, frame) : 0;   // hot: left at the 30 the game asks for
+     mtl_framegen_room(fgr_step(&room, itv, up, f60_want(), gpu) && dm_thermal_now() < 3);   // 3: iOS is about to slow everything down
+     if (!f60_want()) return;
+     atomic_store(&g_f60_up, up);
+diff --git a/dm/host/hle.h b/dm/host/hle.h
+index 2753791..863a160 100644
+--- a/dm/host/hle.h
++++ b/dm/host/hle.h
+@@ -48,6 +48,7 @@ typedef struct { const char *name; void *fn; const char *why; } hle_force_ent;
+ 
+ // Operation mode (0 handheld / 1 docked): owned by hle_oe.c, and the hid controller style follows it; the front end can switch it at runtime
+ int dm_opmode(void);
++int dm_opmode_start(void);          // the mode at the game's start (player 1's npad)
+ void dm_set_opmode(int m);          // On change, push notification 30 / 31 according to the switches the game has turned on
+ // Focus (1 foreground / 2 focus lost / 3 background): called by the front end on lifecycle changes; a change pushes notification 15
+ void dm_focus_set(int st);
+diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
+index 444004d..92ab2ef 100644
+--- a/dm/host/hle_hid.c
++++ b/dm/host/hle_hid.c
+@@ -171,7 +171,7 @@ static void ctl_start(void) {
+     pthread_t th; if (!pthread_create(&th, NULL, ctl_main, strdup(e))) { pthread_detach(th); LOG("DM_CTL: reading key presses and screenshot requests from %s", e); }
+ }
+ 
+-static uint32_t connected_id(void) { return dm_opmode() == 0 ? NPAD_HANDHELD : NPAD_NO1; }
++static uint32_t connected_id(void) { return dm_opmode_start() == 0 ? NPAD_HANDHELD : NPAD_NO1; }
+ uint32_t hle_hid_connected_npad(void) { return connected_id(); }   // nfp's NFC device sits on player 1's controller (hle_sdk16.c)
+ // Player n is on No n in handheld mode too, where No1 stays empty: games take Handheld and No1 both for player 1, so a second controller on No1 would act as player 1 again
+ uint32_t dm_player_npad(int p) { return p <= 0 ? connected_id() : (uint32_t)p; }
+diff --git a/dm/host/hle_oe.c b/dm/host/hle_oe.c
+index b176d2b..99eab93 100644
+--- a/dm/host/hle_oe.c
++++ b/dm/host/hle_oe.c
+@@ -11,6 +11,8 @@ int dm_opmode(void) {
+     if (m < 0) { const char *e = getenv("DM_OPMODE"); int v = e ? atoi(e) : DM_GAME_OPMODE; int exp = -1; atomic_compare_exchange_strong(&g_opmode, &exp, v); m = g_opmode; }
+     return m;
+ }
++// The mode the game was started in. Player 1's npad follows this one: when heat lowers the mode in a running game, the controller is still the one it was (a pad off the dock), so the game does not see it unplugged
++int dm_opmode_start(void) { static _Atomic int v = -1; if (v < 0) { int m = dm_opmode(), exp = -1; atomic_compare_exchange_strong(&v, &exp, m); } return v; }
+ // ---------- System notification queue (AppletMessage): front end state changes → fetched by the game every frame with TryPopNotificationMessage ----------
+ // Message numbers the host sends: 15 focus change, 30 operation mode change, 31 performance mode change
+ enum { MSG_FOCUS = 15, MSG_OPMODE = 30, MSG_PERFMODE = 31 };
+@@ -210,8 +212,8 @@ HLE_FORCE("_ZN2nn2oe27GetNotificationMessageEventEv", "notification event: the h
+ }
+ // bool arguments: Switch callers do not extend them, declared as unsigned and only the low 8 bits are looked at
+ HLE_FORCE("_ZN2nn2oe28SetResumeNotificationEnabledEb", "resume notification switch; the host expresses resume as focus notification 15", void, h_oe_SetResumeNtf, unsigned on) { (void)on; }
+-HLE_FORCE("_ZN2nn2oe42SetOperationModeChangedNotificationEnabledEb", "operation mode change notification switch", void, h_oe_SetOpModeNtf, unsigned on) { g_ntf_opmode = on & 0xff; }
+-HLE_FORCE("_ZN2nn2oe44SetPerformanceModeChangedNotificationEnabledEb", "performance mode change notification switch", void, h_oe_SetPerfModeNtf, unsigned on) { g_ntf_perfmode = on & 0xff; }
++HLE_FORCE("_ZN2nn2oe42SetOperationModeChangedNotificationEnabledEb", "operation mode change notification switch", void, h_oe_SetOpModeNtf, unsigned on) { g_ntf_opmode = on & 0xff; LOG("oe: operation mode notifications %s", on & 0xff ? "on" : "off"); }
++HLE_FORCE("_ZN2nn2oe44SetPerformanceModeChangedNotificationEnabledEb", "performance mode change notification switch", void, h_oe_SetPerfModeNtf, unsigned on) { g_ntf_perfmode = on & 0xff; LOG("oe: performance mode notifications %s", on & 0xff ? "on" : "off"); }
+ 
+ // nn::settings::LanguageCode = struct { char string[8]; }, 8 bytes returned by value in x0
+ HLE_FORCE("_ZN2nn2oe18GetDesiredLanguageEv", "system language query; value from DM_LANG", uint64_t, h_oe_GetLang, void) {
+diff --git a/dm/host/tests/t_hid.c b/dm/host/tests/t_hid.c
+index e326345..07a1d8c 100644
+--- a/dm/host/tests/t_hid.c
++++ b/dm/host/tests/t_hid.c
+@@ -7,6 +7,7 @@ static int checks, fails, g_mode = 1, g_signals;
+ static void *g_signalled;
+ #define CHECK(c, msg) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL: %s (line %d)\n", msg, __LINE__); } } while (0)
+ int dm_opmode(void) { return g_mode; }
++int dm_opmode_start(void) { return g_mode; }
+ uint64_t guest_ns(void) { return 1000000000ull; }
+ static uint64_t hid_now = 1000000000ull;
+ uint64_t now_ns(void) { return hid_now; }
+diff --git a/dm/ios/Sources/front_ios.m b/dm/ios/Sources/front_ios.m
+index 8777bf8..3298d19 100644
+--- a/dm/ios/Sources/front_ios.m
++++ b/dm/ios/Sources/front_ios.m
+@@ -11,6 +11,7 @@
+ #include "haptics_apple.h"
+ #include "pes_hud.h"
+ #include "pes_picture.h"
++#include "heat.h"
+ 
+ UIView *dm_gamepad_view(CGRect frame);
+ void dm_gamepad_reset(void);
+@@ -20,6 +21,8 @@ UIView *dm_game_settings(void *view_controller);
+ int dm_gamepad_setting(const char *env, int on);
+ void mtl_set_upscale(int on);
+ void mtl_set_framegen(int on);
++void mtl_set_heat(int low);
++void nvn_set_heat(int low);
+ bool dm_show_launcher(void *view_controller, void (*done)(void));   // Launcher.swift: false = no launcher (no dm/launcher.json, or DM_LAUNCHER=0)
+ 
+ static CAMetalLayer *g_layer;
+@@ -57,6 +60,7 @@ static PesHud *front_ios_hud(int always);
+ @end
+ static DmRootVC *g_root;
+ #include "pes_tv.h"
++static void heat_start(void);
+ static void launcher_done(void) { [g_root startGame]; }
+ @implementation DmRootVC
+ - (void)viewDidLoad {
+@@ -94,6 +98,8 @@ static void launcher_done(void) { [g_root startGame]; }
+     [self.view setNeedsLayout]; [self.view layoutIfNeeded];
+     UIApplication.sharedApplication.idleTimerDisabled = YES;
+     tv_start(self);
++    dm_opmode_start();   // before heat may change it
++    heat_start();
+     front_ios_boot();
+ }
+ - (void)viewDidLayoutSubviews {
+@@ -122,6 +128,20 @@ static _Atomic double g_brightness = -1;
+ int dm_thermal_now(void) { return (int)NSProcessInfo.processInfo.thermalState; }
+ int dm_low_power_now(void) { return NSProcessInfo.processInfo.lowPowerModeEnabled; }   // the frame step does not probe in it (hle_nvn.c fstep_cpu_slowed)
+ double dm_brightness_now(void) { return g_brightness; }
++// Less load while the phone is hot (DM_HEAT, heat.h). At "serious", or already at "fair" on a GPU without Metal 4 (iPhone 11): there it went from serious to critical in 25 seconds, and play from 60 to 12 fps
++static int g_heat_on = -1;
++static void heat_tick(void) {   // main thread
++    static heat_t s; static uint64_t last; static int at, was, mode;
++    if (g_heat_on < 0) { const char *e = getenv("DM_HEAT"); g_heat_on = !e || atoi(e); }
++    if (!at) { const char *m3 = getenv("DM_METAL3"); at = ![MTLCreateSystemDefaultDevice() supportsFamily:MTLGPUFamilyMetal4] || (m3 && atoi(m3)) ? 1 : 2; }
++    uint64_t now = now_ns(); double dt = last ? (now - last) / 1e9 : 0; last = now; if (dt > 10) dt = 10;   // time in the background is not counted in full
++    int heat = dm_thermal_now(), low = heat_step(&s, g_heat_on, heat, at, dt);
++    if (low == was) return;
++    was = low; LOG("front end: load %s (thermal state %d)", low ? "lowered: 720p, no made frames, 30 fps scenes stay at 30" : "back as set", heat);
++    if (low) mode = dm_opmode();
++    dm_set_opmode(low ? 0 : mode); mtl_set_heat(low); nvn_set_heat(low);
++}
++static void heat_start(void) { heat_tick(); [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *t) { (void)t; heat_tick(); }]; }
+ static void front_ios_power_watch(void) {
+     g_brightness = UIScreen.mainScreen.brightness;
+     [NSNotificationCenter.defaultCenter addObserverForName:UIScreenBrightnessDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { (void)n; g_brightness = UIScreen.mainScreen.brightness; }];
+@@ -153,6 +173,7 @@ void dm_setting_live(const char *env, const char *value) {
+     }
+     else if (!strcmp(env, "DM_PRESENT_UPSCALE")) mtl_set_upscale(!strcmp(value, "metalfx"));
+     else if (!strcmp(env, "DM_FRAMEGEN")) mtl_set_framegen(on);
++    else if (!strcmp(env, "DM_HEAT")) { g_heat_on = on; heat_tick(); }
+     else if (!strcmp(env, "DM_RUMBLE")) dm_haptics_enable(on);
+     else if (!strcmp(env, "DM_RUMBLE_GAIN")) dm_haptics_apple_gain(strtof(value, NULL));
+     else dm_gamepad_setting(env, on);
