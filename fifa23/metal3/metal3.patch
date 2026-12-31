@@ -42,7 +42,7 @@ index 7b1192c..3f09832 100644
      if (getenv("DM_TEST_NO_METAL4")) no4 = "DM_TEST_NO_METAL4";   // test switch: as on a virtual Mac; not set in the product
 +    else if (!g_classic_ok && (![g_dev supportsFamily:MTLGPUFamilyMetal4] || (getenv("DM_METAL3") && atoi(getenv("DM_METAL3"))))) {   // metal3.h
 +        MTLResidencySetDescriptor *rd = [MTLResidencySetDescriptor new]; rd.initialCapacity = 4096;
-+        g_res = [g_dev newResidencySetWithDescriptor:rd error:&re]; re = nil;   // none on a virtual Mac: metal3.h does without
++        if ([g_dev supportsFamily:MTLGPUFamilyApple6]) g_res = [g_dev newResidencySetWithDescriptor:rd error:&re];   // none on a virtual Mac: metal3.h does without
 +        m3_start();
 +    }
      else if (![g_dev supportsFamily:MTLGPUFamilyMetal4]) no4 = "no Metal 4 GPU family";

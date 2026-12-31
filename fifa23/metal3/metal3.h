@@ -202,7 +202,7 @@ static void m3_use(id e, int render) {
 // ---------- What the layer makes its objects through ----------
 static void m3_start(void) {
     g_m3 = 1; g_m3_fence = [g_dev newFence]; if (!g_m3_fence) MDIE("Metal 3 path: no fence");
-    MLOG("%s: drawing through Metal 3 (family Apple7 %d, residency set %d)", g_dev.name.UTF8String, (int)[g_dev supportsFamily:MTLGPUFamilyApple7], g_res != nil);
+    MLOG("%s: drawing through Metal 3 (family Apple7 %d, argument buffers tier %d, residency set %d)", g_dev.name.UTF8String, (int)[g_dev supportsFamily:MTLGPUFamilyApple7], (int)g_dev.argumentBuffersSupport + 1, g_res != nil);
 }
 static id m4_queue(MTL4CommandQueueDescriptor *d, NSError **e) { return g_m3 ? [M3Queue new] : [g_dev newMTL4CommandQueueWithDescriptor:d error:e]; }
 static id m4_alloc(MTL4CommandAllocatorDescriptor *d, NSError **e) { return g_m3 ? [M3Alloc new] : [g_dev newCommandAllocatorWithDescriptor:d error:e]; }
