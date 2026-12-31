@@ -41,7 +41,7 @@ static int fg_size(MTLPixelFormat pf, NSUInteger w, NSUInteger h) {   // the tex
         if (*all[i]) res_remove(*all[i]);
         *all[i] = i < 3 ? fg_tex(pf, w, h) : fg_tex(i < 7 ? MTLPixelFormatR16Float : MTLPixelFormatRGBA16Float, bw / k, bh / k); ok &= *all[i] != nil; }
     if (!g_fg.args) {
-        MTL4ArgumentTableDescriptor *d = [MTL4ArgumentTableDescriptor new]; d.maxTextureBindCount = 4; d.maxBufferBindCount = 2; g_fg.args = [g_dev newArgumentTableWithDescriptor:d error:nil];
+        MTL4ArgumentTableDescriptor *d = [MTL4ArgumentTableDescriptor new]; d.maxTextureBindCount = 4; d.maxBufferBindCount = 2; g_fg.args = m4_table(d, nil);
         g_fg.verdict = [g_dev newBufferWithLength:16 options:MTLResourceStorageModeShared]; ok &= g_fg.args && g_fg.verdict; if (g_fg.verdict) res_add(g_fg.verdict);
         for (int i = 0; i < 3; i++) { g_fg.crop[i] = [g_dev newBufferWithLength:32 options:MTLResourceStorageModeShared]; ok &= g_fg.crop[i] != nil; if (g_fg.crop[i]) { ((float *)g_fg.crop[i].contents)[2] = ((float *)g_fg.crop[i].contents)[3] = 1; res_add(g_fg.crop[i]); } }
     }
@@ -51,7 +51,7 @@ static int fg_size(MTLPixelFormat pf, NSUInteger w, NSUInteger h) {   // the tex
     return 1;
 }
 static void fg_run(id<MTL4ComputeCommandEncoder> ce, int k, int nt, const __strong id<MTLTexture> *t, NSUInteger w, NSUInteger h) {
-    for (int i = 0; i < nt; i++) [g_fg.args setTexture:t[i].gpuResourceID atIndex:i];
+    for (int i = 0; i < nt; i++) [g_fg.args setTexture:m4_tid(t[i]) atIndex:i];
     [ce setComputePipelineState:g_fg.ps[k]]; [ce dispatchThreads:MTLSizeMake(w, h, 1) threadsPerThreadgroup:k == FG_JUDGE ? MTLSizeMake(1, 1, 1) : MTLSizeMake(8, 8, 1)];
     [ce barrierAfterEncoderStages:MTLStageDispatch beforeEncoderStages:MTLStageDispatch visibilityOptions:MTL4VisibilityOptionDevice];
 }
@@ -105,13 +105,13 @@ static int fg_show(id<CAMetalDrawable> dr, double target) {
     int ok = present_encode_m4(cb, g_fg.kept[g_fg.cur], dr.texture, NULL, a); [cb endCommandBuffer];
     if (!ok) { [g_q4 signalDrawable:dr]; g_fg_busy[s] = 0; return 0; }
     g_present_n++;
-    MTL4CommitOptions *o = [MTL4CommitOptions new];
+    MTL4CommitOptions *o = m4_options();
     [o addFeedbackHandler:^(id<MTL4CommitFeedback> f) {
         if (f.error) MLOG("[RED] kept frame's command buffer error: %s", f.error.description.UTF8String);
         g_fg_busy[s] = 0; pthread_mutex_lock(&g_pq_mu); g_pq_inflight--; pthread_cond_broadcast(&g_pq_cv); pthread_mutex_unlock(&g_pq_mu);
     }];
     pthread_mutex_lock(&g_pq_mu); g_pq_inflight++; pthread_mutex_unlock(&g_pq_mu);
     id<MTL4CommandBuffer> buffers[] = {cb}; [g_q4 commit:buffers count:1 options:o];
-    [g_q4 signalDrawable:dr]; [dr present]; (void)target;
+    [g_q4 signalDrawable:dr]; m4_show(dr, cb, 0); (void)target;
     return 1;
 }

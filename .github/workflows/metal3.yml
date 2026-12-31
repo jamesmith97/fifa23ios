@@ -1,0 +1,27 @@
+name: FIFA23 Metal 3 path
+# The project's tests of its drawing layer on a GPU without Metal 4 (iPhone 11). No game files are used here
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['fifa23/metal3/**', '.github/workflows/metal3.yml']
+permissions:
+  contents: read
+concurrency:
+  group: metal3-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Source
+        run: |
+          grep -m1 'TL_REV:' .github/workflows/fifa23.yml | sed 's/ *: */=/; s/^ *//' >> "$GITHUB_ENV"
+          git clone -q https://github.com/ohxiaoguang/touchline23 "$RUNNER_TEMP/tl"
+      - name: Patch
+        run: |
+          git -C "$RUNNER_TEMP/tl" checkout -q "$TL_REV"
+          SKIP_SHADER_TOOLS=1 bash fifa23/patch_source.sh "$RUNNER_TEMP/tl"
+      - name: Tests
+        run: bash fifa23/metal3/test.sh "$RUNNER_TEMP/tl"

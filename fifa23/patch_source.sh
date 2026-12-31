@@ -42,12 +42,15 @@ git apply "$here/picture/picture.patch"
 cp "$here"/framegen/framegen{,_room}.h dm/gfx/nvn/
 python3 "$here/bc/embed.py" dm/gfx/nvn/framegen_msl.inc "$here/framegen/framegen.metal"
 git apply "$here/framegen/framegen.patch"
+# iPhone 11: the drawing layer over Metal 3, for GPUs without Metal 4
+cp "$here/metal3/metal3.h" dm/gfx/nvn/
+git apply "$here/metal3/metal3.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
         NSPhotoLibraryAddUsageDescription: "บันทึกรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
 grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml
-# The A18 target lets the compiler use instructions that an M1 iPad does not have (nxnative saw SIGILL); M1 is the oldest chip supported
-sed -i.bak 's/-mcpu=apple-a18/-mcpu=apple-m1/' dm/ios/project.yml dm/ios/tools/compile_check.py
-grep -q -- '-mcpu=apple-m1' dm/ios/project.yml
+# The A18 target lets the compiler use instructions that an M1 iPad does not have (nxnative saw SIGILL); the A13 (iPhone 11) is the oldest chip supported
+sed -i.bak 's/-mcpu=apple-a18/-mcpu=apple-a13/' dm/ios/project.yml dm/ios/tools/compile_check.py
+grep -q -- '-mcpu=apple-a13' dm/ios/project.yml
 [ -z "${SKIP_SHADER_TOOLS:-}" ] || exit 0
 # With another Metal compiler than the locked one, build through the project's own wrapper, which still insists on the locked translator
 if ! differing=$(python3 dm/gfx/tools/dmsh_chain.py --check-tools); then
