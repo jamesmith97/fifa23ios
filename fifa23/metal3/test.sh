@@ -3,9 +3,10 @@
 # The GPU of a virtual Mac has no Metal 4, so there the path is taken by itself; DM_METAL3=1 asks for it elsewhere.
 set -uo pipefail
 cd "$1/dm/gfx/tests"; export GAME=01001C8016B4E000 DM_METAL3=1 MTL_DEBUG_LAYER=1
+grep -q dm_guest_file_active t_host_stubs.c || echo "__attribute__((weak)) int dm_guest_file_active(void) { return 0; }" >> t_host_stubs.c
 tests="t_nvn t_readback t_linear_readback t_present_crop t_reorder_chain t_defer_chain t_zskip t_xv t_ub t_vbuf t_geometry t_mip_extent t_rt_depth_ro t_rt_range_shape t_rt_range_ro t_rt_range t_pso_pending t_pfv t_view_levels t_view_swizzle t_integer_blend t_primitive_restart t_clear_ds t_upgrade_alias t_stencil_view t_fuse_check"
 tests=${2:-$tests}
-make -k -j4 $tests > make.log 2>&1 || { grep -E 'error:' make.log | sort | uniq | head -40; }
+make -k -j4 $tests > make.log 2>&1 || { grep -E 'error:|Undefined|_[a-z0-9_]+", ref|ld:' make.log | sort | uniq | head -40; }
 bad=0
 for t in $tests; do
   [ -x "$t" ] || { echo "== $t: not built"; bad=1; continue; }
