@@ -539,7 +539,7 @@ private struct LauncherView: View {
 
     private var status: String {
         if resources.busy { return "กำลังตรวจไฟล์เกม" }
-        return ready ? "ไฟล์เกมพร้อม" : resources.external ? "เลือกไฟล์เกมก่อนเริ่มเล่น" : "ไฟล์ในแอปไม่ครบ"
+        return ready ? "ไฟล์เกมพร้อม" : resources.report?.state == .missingKeys ? "ขาดไฟล์ prod.keys" : resources.external ? "เลือกไฟล์เกมก่อนเริ่มเล่น" : "ไฟล์ในแอปไม่ครบ"
     }
 
     // MARK: tabs
@@ -623,6 +623,11 @@ private struct LauncherView: View {
                 }
             }
             if !choices.isEmpty { choicesBox(phone) }
+            if !resources.busy, resources.report?.state == .missingKeys {   // the game files cannot be told apart without it
+                Text(resources.report?.keyFiles.isEmpty == false ? "ไฟล์ prod.keys นี้ใช้ไม่ได้ ให้ดึงจาก Switch ของตัวเองใหม่"
+                     : "ขาดไฟล์ prod.keys แอปจึงยังอ่านไฟล์เกมไม่ได้ ถึงจะเลือกไฟล์เกมแล้ว ให้วางไว้ในโฟลเดอร์ FIFA 23 หรือกดเลือกไฟล์เกมแล้วเลือก prod.keys")
+                    .font(.subheadline.weight(.medium)).foregroundStyle(Look.pink)
+            }
             Button { picking = true } label: {
                 Label("เลือกไฟล์เกม", systemImage: "folder.badge.plus").font(.body.weight(.semibold)).foregroundStyle(Look.navy)
                     .frame(maxWidth: .infinity, minHeight: phone ? 46 : 54).background(Look.mint, in: .capsule).contentShape(.capsule)
