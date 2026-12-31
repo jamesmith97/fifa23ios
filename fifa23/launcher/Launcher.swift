@@ -410,7 +410,8 @@ private final class UpdateModel: ObservableObject {
     @Published var state = State.idle
     @Published var list: UpdateList?
     @Published var part: Double?   // of the IPA, while it is fetched
-    @Published var amount = "", problem = ""
+    @Published var amount = ""
+    @Published var problem = ""
     @Published var stored = false
     private var download: IPADownload?
     private var resume: Data?
