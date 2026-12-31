@@ -14,7 +14,7 @@ cat > "$app/Info.plist" <<P
 <key>UIWindowSceneSessionRoleApplication</key><array><dict><key>UISceneConfigurationName</key><string>Default</string><key>UISceneDelegateClassName</key><string>SceneDelegate</string></dict></array></dict></dict>
 </dict></plist>
 P
-xcodebuild -version | head -1
+xcodebuild -version
 xcrun -sdk iphonesimulator clang -target "$(uname -m)-apple-ios26.0-simulator" -fobjc-arc -w -I"$here/.." -I"$here/../../picture" "$here/main.m" -o "$app/TV" -framework UIKit -framework Metal -framework QuartzCore -framework Foundation -framework CoreGraphics
 codesign -s - -f "$app"
 runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"]=="iOS"][-1])')
