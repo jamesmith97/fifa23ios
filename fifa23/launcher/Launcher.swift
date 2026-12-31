@@ -507,6 +507,7 @@ private struct LauncherView: View {
     @StateObject private var gate = KeyGate()
     @StateObject private var update = UpdateModel()
     @State private var code = ""
+    @State private var typing = false   // the alert for a key code
     @State private var removingKey = false
     @State private var pickingModFolder = false
     @State private var deleting: String?
@@ -545,6 +546,11 @@ private struct LauncherView: View {
             }
         }
         .background { ground.ignoresSafeArea() }
+        .alert("ใส่โค้ดคีย์", isPresented: $typing) {
+            TextField("FIFA23-…", text: $code).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit(takeCode)
+            Button("ใส่คีย์", action: takeCode)
+            Button("ยกเลิก", role: .cancel) { code = "" }
+        }
         .foregroundStyle(Look.text)
         .environment(\.locale, Locale(identifier: "th"))
         .preferredColorScheme(.dark)
@@ -552,6 +558,7 @@ private struct LauncherView: View {
             if resources.external { resources.rescan() }
             fputs("launcher: memory: \(memory.raised ? "raised" : "not raised"), limit \(gigabytes(memory.limit)) of \(gigabytes(Double(ProcessInfo.processInfo.physicalMemory)))\n", stderr)
             mods.takeDropped()
+            if ProcessInfo.processInfo.environment["PREVIEW_TYPING"] == "1" { typing = true }
             update.look { if page == .play { withAnimation(.easeOut(duration: 0.18)) { page = .update } } }
             while !Task.isCancelled {
                 memory = MemoryAllowance()
@@ -777,14 +784,11 @@ private struct LauncherView: View {
         }
         if !gate.problem.isEmpty { Text(gate.problem).font(.subheadline.weight(.medium)).foregroundStyle(Look.pink) }
         if gate.key == nil { Text("วางโค้ดที่ขึ้นต้นด้วย FIFA23- ที่ได้รับจาก JPCPhone").font(.subheadline).foregroundStyle(Look.soft) }
-        HStack(spacing: 10) {
-            TextField("FIFA23-…", text: $code).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit(takeCode)
-                .padding(.horizontal, 16).frame(minHeight: 46).background(Color.white.opacity(0.12), in: .capsule).accessibilityLabel("โค้ดคีย์")
-            Button(action: takeCode) {
-                Text("ใส่คีย์").font(.body.weight(.semibold)).foregroundStyle(Look.navy).lineLimit(1).fixedSize()
-                    .padding(.horizontal, 20).frame(minHeight: 46).background(Look.mint, in: .capsule).contentShape(.capsule)
-            }.buttonStyle(.plain).disabled(code.isEmpty).opacity(code.isEmpty ? 0.45 : 1)
-        }
+        // The typing itself is in an alert: a field in the panel would be under a phone's keyboard, and one in ViewThatFits is made anew, and loses the keyboard, each time the room changes
+        Button { typing = true } label: {
+            Label("แตะเพื่อพิมพ์โค้ด FIFA23-…", systemImage: "keyboard").foregroundStyle(Look.soft).lineLimit(1).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                .padding(.horizontal, 16).background(Color.white.opacity(0.12), in: .capsule).contentShape(.capsule)
+        }.buttonStyle(.plain)
         HStack(spacing: 10) {
             PasteButton(payloadType: String.self) { words in if let word = words.first { DispatchQueue.main.async { code = word; takeCode() } } }.labelStyle(.titleAndIcon).buttonBorderShape(.capsule).tint(Color.white.opacity(0.25))
             smallButton("เลือกไฟล์คีย์", "folder") {
@@ -798,7 +802,7 @@ private struct LauncherView: View {
         .confirmationDialog("ลบคีย์ออกจากเครื่องนี้", isPresented: $removingKey, titleVisibility: .visible) { Button("ลบคีย์", role: .destructive) { gate.remove() } }
         Text("แอปตรวจคีย์กับเซิร์ฟเวอร์ตอนกดเล่นเกม จึงต้องต่ออินเทอร์เน็ต คีย์ที่ไม่มีวันหมดอายุเล่นแบบไม่มีเน็ตได้ 7 วันหลังตรวจครั้งล่าสุด").font(.footnote).foregroundStyle(Look.soft)
     }
-    private func takeCode() { let word = code; gate.take { try License(pasted: word) }; if gate.problem.isEmpty { code = "" } }
+    private func takeCode() { let word = code; if word.isEmpty { return }; gate.take { try License(pasted: word) }; if gate.problem.isEmpty { code = "" } }
 
     @ViewBuilder private func updatePage(_ phone: Bool) -> some View {
         heading(update.state == .new ? "มีอัปเดตใหม่" : "อัปเดต", phone)
@@ -1182,6 +1186,7 @@ public func dmShowLauncher(_ viewController: UnsafeMutableRawPointer, _ done: @c
         h.dismiss(animated: false) { done() }
     }
     let h = UIHostingController(rootView: view)
+    h.safeAreaRegions = .container   // not .keyboard: the page stays where it is when a keyboard comes up
     h.modalPresentationStyle = .fullScreen
     host = h
     parent.present(h, animated: false)

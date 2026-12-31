@@ -101,7 +101,17 @@ static void testEditor(UIView *pad) {
             for (CALayer *l in pad.layer.sublayers) { NSLog(@"layer hidden: %d, controllers: %lu", l.hidden, (unsigned long)GCController.controllers.count); l.hidden = NO; }
             if (getenv("PREVIEW_EDIT")) { @try { [pad setValue:@NO forKey:@"padOff"]; testEditor(pad); } @catch (NSException *e) { NSLog(@"FAIL: %@", e); } }
         });
-    } else if (!dm_show_launcher((__bridge void *)self, done)) NSLog(@"no launcher");
+        return;
+    }
+    if (getenv("PREVIEW_TYPING")) {   // the field for a key code: its keyboard comes once and stays (in build 34 it came and went without end)
+        static int came, went; NSNotificationCenter *c = NSNotificationCenter.defaultCenter;
+        [c addObserverForName:UIKeyboardDidShowNotification object:nil queue:nil usingBlock:^(NSNotification *n) { came++; NSLog(@"keyboard: %@", n.userInfo[UIKeyboardFrameEndUserInfoKey]); }];
+        [c addObserverForName:UIKeyboardWillHideNotification object:nil queue:nil usingBlock:^(NSNotification *n) { went++; }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 12 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            expect(came >= 1 && went == 0, [NSString stringWithFormat:@"the keyboard for the key code stays (came %d times, went %d)", came, went]);
+        });
+    }
+    if (!dm_show_launcher((__bridge void *)self, done)) NSLog(@"no launcher");
 }
 @end
 @interface Delegate : UIResponder <UIApplicationDelegate>
