@@ -1,4 +1,4 @@
-"""Takes the career mode's calendar files and the balls out of the owner's game files, for the owner's own season mod.
+"""Takes the career mode's calendar files, the balls and their menu pictures out of the owner's game files, for the owner's own season mod.
 Usage: pull.py <touchline23 checkout> <nxrom library> <base> <update> <keys> <output folder>
 Prints no names: this runs in a public repository's log."""
 import struct, sys
@@ -8,7 +8,7 @@ tl, library, base, update, keys, out = sys.argv[1:]
 sys.path.insert(0, str(Path(tl, 'tools/nxrom').resolve()))
 from resourcefs import ResourceFS
 
-WANT = {'data1.big': ('dlc/',), 'data3.big': ('data/sceneassets/ball/',)}
+WANT = {'data1.big': ('dlc/', 'data/ui/imgassets/settingsimg/ball_'), 'data3.big': ('data/sceneassets/ball/',)}
 
 
 def read(f, at, n):
