@@ -1,5 +1,5 @@
 diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
-index 7b1192c..3f09832 100644
+index 6b598d6..5edc4cc 100644
 --- a/dm/gfx/nvn/nvn_mtl.m
 +++ b/dm/gfx/nvn/nvn_mtl.m
 @@ -121,6 +121,7 @@ static _Atomic int g_last_commit_error;
@@ -48,11 +48,13 @@ index 7b1192c..3f09832 100644
      else if (![g_dev supportsFamily:MTLGPUFamilyMetal4]) no4 = "no Metal 4 GPU family";
      else {
          MTLResidencySetDescriptor *rd = [MTLResidencySetDescriptor new];
-@@ -328,7 +335,7 @@ void mtl_init(void) {
+@@ -327,8 +334,8 @@ void mtl_init(void) {
+     if (!no4) {
          dispatch_queue_attr_t feedback_attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
          g_feedback_q = dispatch_queue_create("dm.nvn.mtl4-feedback", feedback_attr);
-         MTL4CommandQueueDescriptor *q4d = [MTL4CommandQueueDescriptor new]; q4d.feedbackQueue = g_feedback_q;
+-        MTL4CommandQueueDescriptor *q4d = [MTL4CommandQueueDescriptor new]; q4d.feedbackQueue = g_feedback_q;
 -        g_q4 = [g_dev newMTL4CommandQueueWithDescriptor:q4d error:&re];
++        MTL4CommandQueueDescriptor *q4d = g_m3 ? nil : [MTL4CommandQueueDescriptor new]; q4d.feedbackQueue = g_feedback_q;   // no queue is made of it on the Metal 3 path, and the descriptor alone released the feedback queue when it went
 +        g_q4 = m4_queue(q4d, &re);
          if (!g_q4) no4 = "failed to create the MTL4CommandQueue";
      }
