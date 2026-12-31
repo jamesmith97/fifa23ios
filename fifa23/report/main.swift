@@ -8,7 +8,7 @@ let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID(
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 expect(ReportBody.log(in: folder, playing: false).hasPrefix("(no log"), "no log is said, since the service refuses an empty one")
 try Data("now".utf8).write(to: folder.appendingPathComponent("log.txt")); try long.write(to: folder.appendingPathComponent("log.prev.txt"))
-expect(ReportBody.log(in: folder, playing: true) == "now" && ReportBody.log(in: folder, playing: false) == cut, "in the game this run's log, before it the last run's")
+expect(ReportBody.log(in: folder, playing: true) == "now" && ReportBody.log(in: folder, playing: false) == cut + "\n=== this run, in the launcher ===\nnow", "in the game this run's log, before it the last run's and the launcher's")
 let store = UserDefaults(suiteName: "report-test-\(UUID().uuidString)")!, id = ReportBody.device(store)
 expect(id.range(of: "^[0-9a-f]{32}$", options: .regularExpression) != nil && ReportBody.device(store) == id, "the device's name is what the service takes, and stays")
 let o = try JSONSerialization.jsonObject(with: ReportBody.json(device: id, note: "ค้าง", log: "x", jpegs: Array(repeating: Data([0xff, 0xd8, 1, 2]), count: 5), build: "FIFA23-24", model: "m", ios: "26")) as! [String: Any]

@@ -41,6 +41,10 @@ write("thai/files/data/loc/locale.big", big(200, 9))
 expect(try! store.add([zip("thai", "new/ไทย.zip".replacingOccurrences(of: "new/", with: ""), ["-FS"])]) == ["ไทย"] && mod("ไทย/data/loc/locale.big") == big(200, 9), "the same name replaces the old one")
 try! store.remove("locale"); expect(!store.list().contains { $0.name == "locale" }, "a mod is deleted")
 
+write("mods/dropped.zip", try! Data(contentsOf: here.appendingPathComponent("stored.zip"))); write("mods/a-bad.zip", Data("x".utf8))
+expect(failure { _ = try store.takeDropped() }.contains("เสีย") && mod("dropped/data/loc/locale.big") == locale && store.dropped.map(\.lastPathComponent) == ["a-bad.zip"], "a .zip put into the folder is unpacked, a bad one stays")
+try! fm.removeItem(at: store.root.appendingPathComponent("a-bad.zip")); try! store.remove("dropped")
+
 write("cut/locale.big", big(5000).prefix(4000)); let before = store.list()
 expect(failure { _ = try store.add([here.appendingPathComponent("cut/locale.big")]) }.contains("ไม่ครบ"), "a .big that was cut off")
 write("pc/mod.fifamod", Data("x".utf8)); expect(failure { _ = try store.add([here.appendingPathComponent("pc")]) }.contains("PC"), "a mod for the PC")

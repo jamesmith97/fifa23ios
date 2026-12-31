@@ -57,6 +57,7 @@ print(next(t["identifier"] for n in names for t in reversed(types) if t["name"].
   shot "$dev" $kind-mods SIMCTL_CHILD_DM_LAUNCHER_PAGE=mods
   shot "$dev" $kind-donate SIMCTL_CHILD_DM_LAUNCHER_PAGE=donate
   shot "$dev" $kind-about SIMCTL_CHILD_DM_LAUNCHER_PAGE=about
+  shot "$dev" $kind-memory SIMCTL_CHILD_DM_LAUNCHER_PAGE=memory
   shot "$dev" $kind-buttons SIMCTL_CHILD_PREVIEW_PAD=1
   shot "$dev" $kind-gear SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_GEAR=1
   shot "$dev" $kind-report SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_REPORT=1

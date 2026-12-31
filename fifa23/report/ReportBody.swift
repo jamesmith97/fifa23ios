@@ -15,12 +15,14 @@ enum ReportBody {
         return String(decoding: start, as: UTF8.self) + "...\n" + String(decoding: end, as: UTF8.self)
     }
 
-    /// The log a report is about. Before the game starts, this run's log holds only the launcher: what the player wants to tell about is the run before.
+    /// The log a report is about. Before the game starts, this run's log holds only the launcher: the run before comes first, then the launcher's own words (a mod that was refused).
     static func log(in documents: URL, playing: Bool) -> String {
         let now = documents.appendingPathComponent("log.txt"), before = documents.appendingPathComponent("log.prev.txt")
         let size = ((try? FileManager.default.attributesOfItem(atPath: before.path))?[.size] as? Int) ?? 0
         let data = (try? Data(contentsOf: !playing && size > 16 * 1024 ? before : now, options: .mappedIfSafe)) ?? Data()
-        return data.isEmpty ? "(no log on this device)" : trimmed(data)
+        guard !data.isEmpty else { return "(no log on this device)" }
+        guard !playing, size > 16 * 1024, let own = try? Data(contentsOf: now), !own.isEmpty else { return trimmed(data) }
+        return trimmed(data) + "\n=== this run, in the launcher ===\n" + String(decoding: own.suffix(16 * 1024), as: UTF8.self)
     }
 
     /// A random name for this device, made once: the service takes one report every two minutes from each.

@@ -140,6 +140,21 @@ private final class ModList: ObservableObject {
         }
     }
 
+    /// copies: the files are the picker's own copies in this app's temporary folder, and go once they are used.
+    func add(_ urls: [URL], copies: Bool) {
+        change {
+            defer { if copies { urls.forEach { try? FileManager.default.removeItem(at: $0) } } }
+            fputs("launcher: mods: picked \(urls.map(\.lastPathComponent))\n", stderr)
+            fputs("launcher: mods: added \(try Self.store.add(urls))\n", stderr)
+        }
+    }
+
+    /// Those put into Documents/mods as a .zip, with the Files app.
+    func takeDropped() {
+        guard !Self.store.dropped.isEmpty else { try? FileManager.default.createDirectory(at: Self.store.root, withIntermediateDirectories: true); return }
+        change { fputs("launcher: mods: added \(try Self.store.takeDropped()) from the folder\n", stderr) }
+    }
+
     /// Before the game starts: the mods that are on, unless an env file names its own. The Thai the app came with stands in for the game's English, below every mod.
     static func apply() {
         let kept = (ProcessInfo.processInfo.environment["DM_ENV_FILE_KEYS"] ?? "").split(separator: " ")
@@ -209,7 +224,7 @@ private let restartSettings: Set<String> = ["DM_FPS_TARGET", "DM_RENDER_SCALE", 
 private let restartText = "↻ มีผลเมื่อเปิดเกมใหม่"
 private let groupNames = ["Picture": "ปรับภาพ", "Game": "เกม", "Controls": "การควบคุม", "Performance": "ประสิทธิภาพ"]
 
-private enum Page: String { case play, files, mods, set, donate, about }
+private enum Page: String { case play, files, mods, set, donate, about, memory }
 
 // MARK: - Settings
 
@@ -333,16 +348,64 @@ private final class SupportPicture: ObservableObject {
 
 // MARK: - The launcher
 
+/// iOS's file picker, made to hand over copies, as in the owner's other apps. Picking a file where it is (fileImporter) needs a permission that an app signed again by other tools
+/// does not always get.
+private final class CopyPicker: NSObject, UIDocumentPickerDelegate {
+    private static var open: CopyPicker?   // the picker does not hold on to its delegate
+    private let done: ([URL]) -> Void
+    private init(_ done: @escaping ([URL]) -> Void) { self.done = done }
+
+    static func show(_ done: @escaping ([URL]) -> Void) {
+        let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow)
+        guard var top = window?.rootViewController else { return }
+        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true), delegate = CopyPicker(done)
+        picker.allowsMultipleSelection = true; picker.delegate = delegate; open = delegate
+        top.present(picker, animated: true)
+    }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { Self.open = nil; if !urls.isEmpty { done(urls) } }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { Self.open = nil }
+}
+
+// In the system library, without a public header.
+@_silgen_name("csops") private func csops(_ pid: pid_t, _ operation: UInt32, _ buffer: UnsafeMutableRawPointer, _ size: Int) -> Int32
+
+/// How much memory iOS lets the app use, and whether its signature raises that.
+private struct MemoryAllowance {
+    let limit, used: Double, raised: Bool
+    var title: String { raised ? "ปลดแรมแล้ว" : "ยังไม่ปลดแรม" }
+
+    init() {
+        var info = task_vm_info_data_t(), count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let known = withUnsafeMutablePointer(to: &info) { p in
+            p.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        } == KERN_SUCCESS
+        used = known ? Double(info.phys_footprint) : 0
+        limit = Double(os_proc_available_memory()) + used
+        raised = Self.signed
+    }
+
+    /// The entitlements in the signature are a property list behind a magic number and the length; the signature does not change while the app runs.
+    private static let signed: Bool = {
+        var blob = [UInt8](repeating: 0, count: 64 * 1024)
+        guard blob.withUnsafeMutableBytes({ csops(getpid(), 7, $0.baseAddress!, $0.count) }) == 0 else { return false }   // CS_OPS_ENTITLEMENTS_BLOB
+        let length = min(blob[4..<8].reduce(0) { $0 << 8 | Int($1) }, blob.count)
+        guard length > 8, let list = try? PropertyListSerialization.propertyList(from: Data(blob[8..<length]), format: nil) as? [String: Any] else { return false }
+        return list["com.apple.developer.kernel.increased-memory-limit"] as? Bool == true
+    }()
+}
+private func gigabytes(_ bytes: Double) -> String { String(format: "%.1f GB", bytes / 1_073_741_824) }
+
 private struct LauncherView: View {
     @ObservedObject var m: LauncherModel
     let play: () -> Void
-    @State private var memory = os_proc_available_memory()
+    @State private var memory = MemoryAllowance()
     @State private var page = Page(rawValue: ProcessInfo.processInfo.environment["DM_LAUNCHER_PAGE"] ?? "") ?? .play
     @StateObject private var resources = ResourceScan()
     @StateObject private var picture = SupportPicture()
     @State private var picking = false
     @StateObject private var mods = ModList()
-    @State private var pickingMod = false
+    @State private var pickingModFolder = false
     @State private var deleting: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -384,8 +447,10 @@ private struct LauncherView: View {
         .preferredColorScheme(.dark)
         .task {
             if resources.external { resources.rescan() }
+            fputs("launcher: memory: \(memory.raised ? "raised" : "not raised"), limit \(gigabytes(memory.limit)) of \(gigabytes(Double(ProcessInfo.processInfo.physicalMemory)))\n", stderr)
+            mods.takeDropped()
             while !Task.isCancelled {
-                memory = os_proc_available_memory()
+                memory = MemoryAllowance()
                 try? await Task.sleep(for: .seconds(2))
             }
         }
@@ -432,7 +497,15 @@ private struct LauncherView: View {
                     .shadow(color: Look.navy.opacity(0.45), radius: 14, y: 10)
                     .accessibilityLabel("FIFA 23 Legacy Edition").accessibilityAddTraits(.isHeader)
             }
-            Text(status).font(.system(size: phone ? 16 : 20)).foregroundStyle(Look.soft)
+            HStack(spacing: 12) {
+                Text(status).foregroundStyle(Look.soft)
+                Button { show(.memory) } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: memory.raised ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        Text("\(memory.title) · \(gigabytes(memory.limit))")
+                    }.foregroundStyle(memory.raised ? Look.mint : Look.restart).padding(.vertical, 8).contentShape(.rect)
+                }.buttonStyle(.plain).accessibilityHint("ดูว่าแอปใช้แรมได้เท่าไร")
+            }.font(.system(size: phone ? 16 : 20)).lineLimit(1).minimumScaleFactor(0.8)
             Button {
                 if !ready { withAnimation(.easeOut(duration: 0.18)) { page = .files } }
                 else if resources.external { resources.verify(play) } else { play() }
@@ -465,9 +538,8 @@ private struct LauncherView: View {
     }
 
     private var status: String {
-        let ram = String(format: "แรมที่ใช้ได้ %.1f GB", Double(memory) / 1_073_741_824)
         if resources.busy { return "กำลังตรวจไฟล์เกม" }
-        return ready ? "ไฟล์เกมพร้อม · " + ram : resources.external ? "เลือกไฟล์เกมก่อนเริ่มเล่น · " + ram : "ไฟล์ในแอปไม่ครบ"
+        return ready ? "ไฟล์เกมพร้อม" : resources.external ? "เลือกไฟล์เกมก่อนเริ่มเล่น" : "ไฟล์ในแอปไม่ครบ"
     }
 
     // MARK: tabs
@@ -508,6 +580,7 @@ private struct LauncherView: View {
             case .set: settings(phone)
             case .donate: donate(phone)
             case .about: about(phone)
+            case .memory: memoryPage(phone)
             case .play: EmptyView()
             }
         }
@@ -578,6 +651,34 @@ private struct LauncherView: View {
         }
     }
 
+    /// The owner's WWE 2K17 app shows the same: whether the signature lets the app use more memory, how much that is, and what to do about it.
+    @ViewBuilder private func memoryPage(_ phone: Bool) -> some View {
+        Label(memory.title, systemImage: memory.raised ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+            .font(.system(size: phone ? 20 : 28, weight: .semibold)).foregroundStyle(memory.raised ? Look.mint : Look.restart).accessibilityAddTraits(.isHeader)
+        box(phone) {
+            aboutRow("แรมของเครื่อง", gigabytes(Double(ProcessInfo.processInfo.physicalMemory))); line
+            aboutRow("แอปนี้ใช้ได้สูงสุด", gigabytes(memory.limit)); line
+            aboutRow("ใช้อยู่ตอนนี้", gigabytes(memory.used))
+        }
+        Text(memory.raised ? "แอปนี้มีสิทธิ์ใช้แรมเพิ่มแล้ว ไม่ต้องทำอะไรอีก ทุกครั้งที่ลงบิ้วใหม่ให้เซ็นด้วยใบรับรองเดิม แล้วกลับมาดูหน้านี้อีกครั้ง"
+                           : "ยังเปิดเกมได้ แต่มีโอกาสเด้งมากกว่า โดยเฉพาะเครื่องแรม 4 GB ให้ปิดแอปอื่นก่อนเล่น และตั้งโหมดเครื่องเป็นพกพา").foregroundStyle(Look.soft)
+        memoryNote("ปลดแรมคืออะไร", "iOS กำหนดว่าแต่ละแอปใช้แรมได้เท่าไร ถ้าใช้เกิน iOS จะปิดแอปทันที เห็นเป็นเกมเด้งออกโดยไม่มีข้อความ การปลดแรมคือเซ็นแอปด้วยสิทธิ์ Increased Memory Limit ของ Apple ให้แอปใช้แรมได้มากขึ้น ไม่ได้เพิ่มแรมของเครื่อง และไม่ต้องเจลเบรก")
+        if !memory.raised {
+            memoryNote("วิธีปลดแรม", """
+            1. ESign กับใบรับรองที่ซื้อมา: ถามผู้ขายว่าใบรองรับ Increased Memory Limit หรือไม่ ถ้าไม่รองรับต้องเปลี่ยนใบ ตั้งค่าใน ESign อย่างเดียวไม่พอ
+            2. บัญชี Apple Developer ของตัวเอง: เปิด Increased Memory Limit ใน App ID ของแอปนี้ สร้าง provisioning profile ใหม่ แล้วนำเข้า ESign
+            3. SideStore กับ Apple ID ฟรี: ใช้แอป GetMoreRam เพิ่ม Increased Memory Limit ให้ App ID ของแอปนี้
+            จากนั้นเซ็นแล้วลงทับตัวเดิม ไฟล์เกมและเซฟยังอยู่ แล้วเปิดหน้านี้เช็กอีกครั้ง
+            """)
+        }
+    }
+
+    private func memoryNote(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline.weight(.semibold)); Text(text).font(.subheadline).foregroundStyle(Look.soft)
+        }
+    }
+
     @ViewBuilder private func modPage(_ phone: Bool) -> some View {
         if !phone { heading("มอด", phone) }
         if mods.mods.isEmpty {
@@ -590,7 +691,7 @@ private struct LauncherView: View {
                 }
             }.disabled(mods.busy)
         }
-        Button { pickingMod = true } label: {
+        Button { CopyPicker.show { mods.add($0, copies: true) } } label: {
             HStack(spacing: 10) {
                 if mods.busy { ProgressView().tint(Look.navy) } else { Image(systemName: "plus") }
                 Text(mods.busy ? "กำลังทำงาน…" : "เพิ่มมอด")
@@ -598,14 +699,18 @@ private struct LauncherView: View {
             .font(.body.weight(.semibold)).foregroundStyle(Look.navy)
             .frame(maxWidth: .infinity, minHeight: phone ? 46 : 54).background(Look.mint, in: .capsule).contentShape(.capsule)
         }.buttonStyle(.plain).disabled(mods.busy)
-            .fileImporter(isPresented: $pickingMod, allowedContentTypes: [.item, .folder], allowsMultipleSelection: true) { result in
-                if case .success(let urls) = result, !urls.isEmpty { mods.change { _ = try ModList.store.add(urls) } }
-            }
             .confirmationDialog("ลบมอดนี้ออกจากแอป", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible, presenting: deleting) { name in
                 Button("ลบ \(name)", role: .destructive) { mods.change { try ModList.store.remove(name) } }
             }
         if !mods.problem.isEmpty { Text(mods.problem).font(.subheadline).foregroundStyle(Look.pink) }
-        Text("เลือกไฟล์ .zip โฟลเดอร์ หรือไฟล์ .big ของ FIFA 23 บน Switch แอปเก็บสำเนาไว้และไม่แก้ไฟล์เกมเดิม ปิดมอดแล้วเกมกลับเป็นปกติ").font(.subheadline).foregroundStyle(Look.soft)
+        smallButton("เพิ่มจากโฟลเดอร์", "folder") { pickingModFolder = true }
+            .fileImporter(isPresented: $pickingModFolder, allowedContentTypes: [.folder], allowsMultipleSelection: true) { result in
+                switch result {
+                case .success(let urls): if !urls.isEmpty { mods.add(urls, copies: false) }
+                case .failure(let error): mods.change { throw error }
+                }
+            }
+        Text("เลือกไฟล์ .zip หรือไฟล์ .big ของ FIFA 23 บน Switch หรือวางไฟล์ .zip ในโฟลเดอร์ mods ของแอปนี้ผ่านแอปไฟล์แล้วเปิดแอปใหม่ แอปไม่แก้ไฟล์เกมเดิม ปิดมอดแล้วเกมกลับเป็นปกติ").font(.subheadline).foregroundStyle(Look.soft)
         if mods.mods.count > 1 { Text("ถ้ามอดแก้ไฟล์เดียวกัน เกมใช้ของตัวที่อยู่บนกว่า").font(.subheadline).foregroundStyle(Look.soft) }
     }
 
