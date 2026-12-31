@@ -24,19 +24,18 @@ print(*found[-1])')
 echo "$type on $runtime"
 dev=$(xcrun simctl create tv "$type" "$runtime"); xcrun simctl boot "$dev"; xcrun simctl bootstatus "$dev" > /dev/null
 limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }   # a permission question on the runner would hold osascript for good
-sim=$(ls -d "$(xcode-select -p)"/Applications/{Simulator,"Device Hub",DeviceHub}.app 2> /dev/null | head -1 || true); [ -n "$sim" ] || ls "$(xcode-select -p)/Applications" "$(xcode-select -p)/../Applications" || true
+x=$(xcode-select -p); sim=$(ls -d "$x/Applications/Simulator.app" "$x/../Applications/DeviceHub.app" 2> /dev/null | head -1 || true)   # Xcode 27 has Device Hub in its place
 echo "simulator app: $sim"
 [ -z "$sim" ] || open -a "$sim" --args -CurrentDeviceUDID "$dev" || true
 sleep 10
 xcrun simctl install "$dev" "$app"
 SIMCTL_CHILD_TV_BACK=1 xcrun simctl launch --stderr="$out/tv.log" "$dev" $id; sleep 5
 xcrun simctl help 2>&1 | grep -iE 'display|io |ui ' || true; xcrun simctl help io 2>&1 | grep -i display | head || true
-if [ -z "$sim" ]; then
-  find "$(xcode-select -p)/.." -maxdepth 4 -name '*.app' -prune | sed 's/^.*Contents//' | head -40 || true
-  xcrun simctl help io 2>&1 | sed -n '/screenConfig/,$p' || true
-  for c in "" list help "--help"; do echo "-- screenConfig $c"; xcrun simctl io "$dev" screenConfig --display=external $c 2>&1 | head -40 || true; done
-fi
 name=$(basename "$sim" .app)
+if [ "$name" = DeviceHub ]; then
+  limit 20 osascript -e 'tell application "System Events" to get name of every process whose background only is false' || true
+  limit 40 osascript -e 'tell application "System Events" to tell (first process whose name contains "Hub")' -e 'set out to name of every window & linefeed' -e 'repeat with b in menu bar items of menu bar 1' -e 'repeat with m in menu items of menu 1 of b' -e 'set out to out & (name of b) & " > " & (name of m)' -e 'if exists menu 1 of m then set out to out & " > " & ((name of every menu item of menu 1 of m) as text)' -e 'set out to out & linefeed' -e 'end repeat' -e 'end repeat' -e 'return out' -e 'end tell' || true
+fi
 limit 15 osascript -e "tell application \"System Events\" to tell process \"$name\" to get name of every menu item of menu 1 of every menu bar item of menu bar 1" || true
 limit 15 osascript -e "tell application \"System Events\" to tell process \"$name\" to click (first menu item of menu 1 of menu item \"External Displays\" of menu 1 of menu bar item \"I/O\" of menu bar 1 whose name contains \"1080\")" || true
 look() {   # small pictures of both screens go into the log as text
