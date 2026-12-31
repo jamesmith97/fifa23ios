@@ -32,6 +32,9 @@ cp "$here/ram/guest_file.h" dm/host/
 git apply "$here/ram/guest-files.patch"
 # Game files picked where they are (PickedFiles)
 git apply "$here/files/picked-files.patch"
+# The Files app hides .txt, so a keys file saved as prod.keys.txt looks right and was not found
+sed -i.bak 's/return lower.hasSuffix(".keys")/return lower.hasSuffix(".keys") || lower.hasSuffix(".keys.txt")/' dm/apple/ResourceDiscovery.swift
+grep -q 'keys.txt' dm/apple/ResourceDiscovery.swift
 # The performance HUD of the PES 2018 app in place of the frame-rate counter
 cp "$here/hud/pes_hud.h" dm/ios/Sources/
 git apply "$here/hud/hud.patch"
