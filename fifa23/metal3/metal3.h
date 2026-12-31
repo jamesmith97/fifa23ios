@@ -16,7 +16,9 @@ typedef struct { uint64_t lo, hi; void *buf; } m3_range;   // buf: retained, unt
 static m3_range *g_m3_r; static int g_m3_nr, g_m3_cap; static uint64_t g_m3_gen = 1;   // sorted by lo, never overlapping
 static int m3_at(uint64_t a) { int l = 0, h = g_m3_nr; while (l < h) { int m = (l + h) / 2; if (g_m3_r[m].hi <= a) l = m + 1; else h = m; } return l; }   // the first range that ends after a
 static void m3_drop(int i, NSMutableArray *old) { [old addObject:CFBridgingRelease(g_m3_r[i].buf)]; memmove(g_m3_r + i, g_m3_r + i + 1, (size_t)(--g_m3_nr - i) * sizeof *g_m3_r); g_m3_gen++; }
+static _Atomic uint64_t g_m3_added;   // resources that joined, counted with g_res_mu held
 static void m3_note(id r, int add) {   // a resource joins or leaves the residency set
+    if (add) atomic_fetch_add(&g_m3_added, 1);
     if (!g_m3 || ![r conformsToProtocol:@protocol(MTLBuffer)]) return;
     id<MTLBuffer> b = r; uint64_t lo = b.gpuAddress, hi = lo + b.length; NSMutableArray *old = [NSMutableArray array];   // released after the lock
     pthread_mutex_lock(&g_m3_mu);
@@ -76,8 +78,10 @@ static void m3_bind(id e, m3_stage st, M3Table *t, m3_bound *b) {
         if (st == M3_V) [e setVertexSamplerState:x atIndex:i]; else if (st == M3_F) [e setFragmentSamplerState:x atIndex:i]; else [(id<MTLComputeCommandEncoder>)e setSamplerState:x atIndex:i]; }
 }
 static NSArray *m3_all_resources(void);   // without residency sets (the GPU of a virtual Mac, for the tests): every resource is named to every encoder
-static void m3_use(id e, int render) {
+static void m3_use(id e, int render, uint64_t *seen) {   // seen: how many had joined when the encoder last named them; one may join while a pass is open
     if (g_res) return;
+    uint64_t now = atomic_load(&g_m3_added); if (now == *seen) return;
+    *seen = now;
     NSArray *all = m3_all_resources(); NSUInteger n = all.count; if (!n) return;
     __unsafe_unretained id<MTLResource> *v = (__unsafe_unretained id<MTLResource> *)calloc(n, sizeof(void *)); [all getObjects:(id __unsafe_unretained *)(void *)v range:NSMakeRange(0, n)];
     if (render) [(id<MTLRenderCommandEncoder>)e useResources:v count:n usage:MTLResourceUsageRead stages:MTLRenderStageVertex | MTLRenderStageFragment];
@@ -86,7 +90,7 @@ static void m3_use(id e, int render) {
 }
 
 // ---------- Encoders ----------
-@interface M3Render : NSObject { @public id<MTLRenderCommandEncoder> e; M3Table *vt, *ft; m3_bound vb, fb; int waited, updated; } @end
+@interface M3Render : NSObject { @public uint64_t used; id<MTLRenderCommandEncoder> e; M3Table *vt, *ft; m3_bound vb, fb; int waited, updated; } @end
 @implementation M3Render
 - (BOOL)conformsToProtocol:(Protocol *)p { return p == @protocol(MTL4CommandEncoder) || p == @protocol(MTL4RenderCommandEncoder) || [super conformsToProtocol:p]; }
 - (id)forwardingTargetForSelector:(SEL)s { m3_missing(self, s); }
@@ -94,7 +98,7 @@ static void m3_use(id e, int render) {
 - (void)barrierAfterStages:(MTLStages)a beforeQueueStages:(MTLStages)b visibilityOptions:(MTL4VisibilityOptions)v { (void)a; (void)b; (void)v; if (!updated) { updated = 1; [e updateFence:g_m3_fence afterStages:MTLRenderStageFragment]; } }
 - (void)endEncoding { [self barrierAfterStages:0 beforeQueueStages:0 visibilityOptions:0]; [e endEncoding]; e = nil; }
 - (void)setArgumentTable:(id)t atStages:(MTLRenderStages)s { if (s & MTLRenderStageVertex) vt = t; if (s & MTLRenderStageFragment) ft = t; }
-- (void)ready { if (!waited) { waited = 1; [e waitForFence:g_m3_fence beforeStages:MTLRenderStageFragment]; } m3_bind(e, M3_V, vt, &vb); m3_bind(e, M3_F, ft, &fb); }   // no barrier was asked for: only the fragments wait
+- (void)ready { if (!waited) { waited = 1; [e waitForFence:g_m3_fence beforeStages:MTLRenderStageFragment]; } m3_use(e, 1, &used); m3_bind(e, M3_V, vt, &vb); m3_bind(e, M3_F, ft, &fb); }   // no barrier was asked for: only the fragments wait
 - (void)setRenderPipelineState:(id)p { [e setRenderPipelineState:p]; }
 - (void)setDepthStencilState:(id)s { [e setDepthStencilState:s]; }
 - (void)setViewport:(MTLViewport)v { [e setViewport:v]; }
@@ -123,7 +127,7 @@ static void m3_use(id e, int render) {
 - (void)setLabel:(NSString *)l { e.label = l; }
 @end
 
-@interface M3Compute : NSObject { @public id<MTLCommandBuffer> cb; id<MTLComputeCommandEncoder> c; id<MTLBlitCommandEncoder> b; M3Table *t; id<MTLComputePipelineState> ps, ps_set; m3_bound cb_; NSString *label; } @end
+@interface M3Compute : NSObject { @public id<MTLCommandBuffer> cb; id<MTLComputeCommandEncoder> c; id<MTLBlitCommandEncoder> b; M3Table *t; id<MTLComputePipelineState> ps, ps_set; m3_bound cb_; uint64_t used; NSString *label; } @end
 @implementation M3Compute
 - (BOOL)conformsToProtocol:(Protocol *)p { return p == @protocol(MTL4CommandEncoder) || p == @protocol(MTL4ComputeCommandEncoder) || [super conformsToProtocol:p]; }
 - (id)forwardingTargetForSelector:(SEL)s { m3_missing(self, s); }
@@ -131,8 +135,8 @@ static void m3_use(id e, int render) {
 - (void)endEncoding { [self shut]; cb = nil; }
 - (id<MTLBlitCommandEncoder>)blit { if (!b) { [self shut]; b = [cb blitCommandEncoder]; [b waitForFence:g_m3_fence]; if (label) b.label = label; } return b; }
 - (id<MTLComputeCommandEncoder>)ready {
-    if (!c) { [self shut]; c = [cb computeCommandEncoder]; [c waitForFence:g_m3_fence]; m3_use(c, 0); memset(&cb_, 0, sizeof cb_); if (label) c.label = label; }
-    if (ps && ps != ps_set) { [c setComputePipelineState:ps]; ps_set = ps; }
+    if (!c) { [self shut]; c = [cb computeCommandEncoder]; [c waitForFence:g_m3_fence]; used = 0; memset(&cb_, 0, sizeof cb_); if (label) c.label = label; }
+    m3_use(c, 0, &used); if (ps && ps != ps_set) { [c setComputePipelineState:ps]; ps_set = ps; }
     m3_bind(c, M3_C, t, &cb_); return c;
 }
 - (void)barrierAfterQueueStages:(MTLStages)a beforeStages:(MTLStages)s visibilityOptions:(MTL4VisibilityOptions)v { (void)a; (void)s; (void)v; }   // every encoder made here waits for what came before
@@ -178,7 +182,7 @@ static void m3_use(id e, int render) {
     r.visibilityResultBuffer = d.visibilityResultBuffer; r.renderTargetArrayLength = d.renderTargetArrayLength;
     r.renderTargetWidth = d.renderTargetWidth; r.renderTargetHeight = d.renderTargetHeight; r.defaultRasterSampleCount = d.defaultRasterSampleCount;
     M3Render *e = [M3Render new]; e->e = [cb renderCommandEncoderWithDescriptor:r]; if (!e->e) return nil;
-    m3_use(e->e, 1); return e;
+    return e;
 }
 - (id)computeCommandEncoder { M3Compute *e = [M3Compute new]; e->cb = cb; return e; }
 @end
