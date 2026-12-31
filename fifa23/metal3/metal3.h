@@ -71,9 +71,9 @@ static void m3_bind(id e, m3_stage st, M3Table *t, m3_bound *b) {
     }
     for (int i = 0; i < M3_TEXS; i++) if (t->tex[i] && b->tex[i] != t->tex[i]) { b->tex[i] = t->tex[i]; id x = m3_of(t->tex[i]);
         if (!x) { static int n; if (n++ < 20) MLOG("[RED] Metal 3 path: the texture for slot %d is not known", i); continue; }
-        if (st == M3_V) [e setVertexTexture:x atIndex:i]; else if (st == M3_F) [e setFragmentTexture:x atIndex:i]; else [e setTexture:x atIndex:i]; }
+        if (st == M3_V) [e setVertexTexture:x atIndex:i]; else if (st == M3_F) [e setFragmentTexture:x atIndex:i]; else [(id<MTLComputeCommandEncoder>)e setTexture:x atIndex:i]; }
     for (int i = 0; i < M3_SAMPS; i++) if (t->samp[i] && b->samp[i] != t->samp[i]) { b->samp[i] = t->samp[i]; id x = m3_of(t->samp[i] ^ 1ull << 63); if (!x) continue;
-        if (st == M3_V) [e setVertexSamplerState:x atIndex:i]; else if (st == M3_F) [e setFragmentSamplerState:x atIndex:i]; else [e setSamplerState:x atIndex:i]; }
+        if (st == M3_V) [e setVertexSamplerState:x atIndex:i]; else if (st == M3_F) [e setFragmentSamplerState:x atIndex:i]; else [(id<MTLComputeCommandEncoder>)e setSamplerState:x atIndex:i]; }
 }
 static NSArray *m3_all_resources(void);   // without residency sets (the GPU of a virtual Mac, for the tests): every resource is named to every encoder
 static void m3_use(id e, int render) {

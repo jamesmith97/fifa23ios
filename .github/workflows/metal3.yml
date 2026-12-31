@@ -12,7 +12,14 @@ concurrency:
 jobs:
   test:
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        tests:
+          - t_nvn t_readback t_linear_readback t_present_crop t_ub t_vbuf t_geometry
+          - t_reorder_chain t_defer_chain t_zskip t_xv t_mip_extent t_rt_depth_ro t_rt_range_shape t_rt_range_ro t_rt_range
+          - t_pso_pending t_pfv t_view_levels t_view_swizzle t_integer_blend t_primitive_restart t_clear_ds t_upgrade_alias t_stencil_view t_fuse_check
     steps:
       - uses: actions/checkout@v4
       - name: Source
@@ -24,4 +31,4 @@ jobs:
           git -C "$RUNNER_TEMP/tl" checkout -q "$TL_REV"
           SKIP_SHADER_TOOLS=1 bash fifa23/patch_source.sh "$RUNNER_TEMP/tl"
       - name: Tests
-        run: bash fifa23/metal3/test.sh "$RUNNER_TEMP/tl"
+        run: bash fifa23/metal3/test.sh "$RUNNER_TEMP/tl" "${{ matrix.tests }}"

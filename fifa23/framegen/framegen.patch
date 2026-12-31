@@ -92,7 +92,7 @@ index 070a89c..7b1192c 100644
      MTL4CommitOptions *o = [MTL4CommitOptions new];
      [o addFeedbackHandler:^(id<MTL4CommitFeedback> f) {
          if (f.error) MLOG("[RED] display command buffer error: %s", f.error.description.UTF8String);
-+        else if (is_made && f.GPUEndTime > f.GPUStartTime) { atomic_fetch_add(&g_fg_us, (uint64_t)((f.GPUEndTime - f.GPUStartTime) * 1e6)); atomic_fetch_add(&g_fg_us_n, 1); }
++        else if (is_made && f.GPUEndTime > f.GPUStartTime) { atomic_fetch_add(&g_mf_us, (uint64_t)((f.GPUEndTime - f.GPUStartTime) * 1e6)); atomic_fetch_add(&g_mf_us_n, 1); }
          pthread_mutex_lock(&g_pq_mu); if (ticket > g_pq_done) g_pq_done = ticket; g_pq_inflight--; pthread_cond_broadcast(&g_pq_cv); pthread_mutex_unlock(&g_pq_mu);
      }];
      id<MTL4CommandBuffer> buffers[] = {cb};
@@ -108,10 +108,10 @@ index 070a89c..7b1192c 100644
      g_link_tick_n++;
      pthread_cond_broadcast(&g_link_cv);
      pthread_mutex_unlock(&g_link_mu);
-+    if (g_fg.pend) {   // the frame that the made picture on screen led to, in the middle of its present interval
++    if (g_mf.pend) {   // the frame that the made picture on screen led to, in the middle of its present interval
 +        double t = update.targetPresentationTimestamp; int shown = 0;
-+        if (g_link_hold_until > 0 && t < g_link_hold_until - 0.008 && t > g_fg.pend_at && dm_focus_now()) @autoreleasepool { shown = fg_show(update.drawable, t); }
-+        g_fg.pend = 0; if (shown) return;
++        if (g_link_hold_until > 0 && t < g_link_hold_until - 0.008 && t > g_mf.pend_at && dm_focus_now()) @autoreleasepool { shown = fg_show(update.drawable, t); }
++        g_mf.pend = 0; if (shown) return;
 +    }
      pthread_mutex_lock(&g_pq_mu);
      if (!g_dm_present_link || g_pq_read == g_pq_in) { pthread_mutex_unlock(&g_pq_mu); return; }
