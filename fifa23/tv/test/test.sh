@@ -21,11 +21,17 @@ runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r[
 type=$(xcrun simctl list devicetypes -j | python3 -c 'import json,sys; print([t["identifier"] for t in json.load(sys.stdin)["devicetypes"] if t["name"].startswith("iPhone 1")][-1])')
 echo "$type on $runtime"
 dev=$(xcrun simctl create tv "$type" "$runtime"); xcrun simctl boot "$dev"; xcrun simctl bootstatus "$dev" > /dev/null
-open -a "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$dev"; sleep 12
+limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }   # a permission question on the runner would hold osascript for good
+sim=$(ls -d "$(xcode-select -p)"/Applications/{Simulator,"Device Hub",DeviceHub}.app 2> /dev/null | head -1 || true); [ -n "$sim" ] || ls "$(xcode-select -p)/Applications" "$(xcode-select -p)/../Applications" || true
+echo "simulator app: $sim"
+[ -z "$sim" ] || open -a "$sim" --args -CurrentDeviceUDID "$dev" || true
+sleep 10
 xcrun simctl install "$dev" "$app"
 SIMCTL_CHILD_TV_BACK=1 xcrun simctl launch --stderr="$out/tv.log" "$dev" $id; sleep 5
-osascript -e 'tell application "Simulator" to activate' -e 'tell application "System Events" to tell process "Simulator" to get name of every menu item of menu 1 of menu item "External Displays" of menu 1 of menu bar item "I/O" of menu bar 1' || true
-osascript -e 'tell application "System Events" to tell process "Simulator" to click (first menu item of menu 1 of menu item "External Displays" of menu 1 of menu bar item "I/O" of menu bar 1 whose name contains "1080")' || true
+xcrun simctl help 2>&1 | grep -iE 'display|io |ui ' || true; xcrun simctl help io 2>&1 | grep -i display | head || true
+name=$(basename "$sim" .app)
+limit 15 osascript -e "tell application \"System Events\" to tell process \"$name\" to get name of every menu item of menu 1 of every menu bar item of menu bar 1" || true
+limit 15 osascript -e "tell application \"System Events\" to tell process \"$name\" to click (first menu item of menu 1 of menu item \"External Displays\" of menu 1 of menu bar item \"I/O\" of menu bar 1 whose name contains \"1080\")" || true
 sleep 8
 xcrun simctl io "$dev" enumerate | grep -iE 'class|size|Port:|width|height|display' | head -40 || true
 xcrun simctl io "$dev" screenshot --display=internal "$out/phone.png" || true
