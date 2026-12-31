@@ -201,7 +201,7 @@ private let settingNames: [String: String] = [
 private let optionNames: [String: String] = [
     "Mirror": "สะท้อนจอ", "Smooth": "ลื่น", "Low lag": "หน่วงต่ำ",
     "Game default": "ตามเกม", "30 fps": "30", "60 fps": "60", "Docked": "ต่อทีวี", "Handheld": "พกพา",
-    "Standard": "ปกติ", "Fit": "พอดีจอ", "Fill": "เต็มจอ", "Stretch": "ยืดเต็มจอ",
+    "Standard": "ปกติ", "Fit": "เห็นครบ", "Fill": "ซูมตัดขอบ", "Stretch": "ยืดเต็มจอ",
     "Natural": "ธรรมชาติ", "Vivid": "สดใส", "Extra vivid": "สดจัด", "Custom": "กำหนดเอง",
 ]
 /// Read once, when the game starts. The rest change in the running game (front_ios.m dm_setting_live).
