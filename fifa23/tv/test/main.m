@@ -34,7 +34,8 @@ static id<MTLCommandQueue> g_queue; static int g_ticks;
     id<MTLCommandBuffer> cb = [g_queue commandBuffer]; [[cb renderCommandEncoderWithDescriptor:p] endEncoding]; [cb presentDrawable:d]; [cb commit];
     if (!(++g_ticks % 120)) { NSMutableString *s = [NSMutableString string]; for (UIScene *c in UIApplication.sharedApplication.connectedScenes) [s appendFormat:@" %@", c.session.role];
         NSLog(@"tick %d, on the TV %d, key window on the phone %d, scenes%@", g_ticks, tv_on(), self.view.window.isKeyWindow, s); }
-    if (getenv("TV_BACK") && g_ticks == 1500) tv_set(0);
+    static double on; if (tv_on() && !on) on = CACurrentMediaTime();
+    if (getenv("TV_BACK") && on > 0 && CACurrentMediaTime() - on > 28 && g_tv_mode) tv_set(0);
 }
 @end
 @interface SceneDelegate : UIResponder <UIWindowSceneDelegate>

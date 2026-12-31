@@ -17,8 +17,10 @@ P
 xcodebuild -version
 xcrun -sdk iphonesimulator clang -target "$(uname -m)-apple-ios26.0-simulator" -fobjc-arc -w -I"$here/.." -I"$here/../../picture" "$here/main.m" -o "$app/TV" -framework UIKit -framework Metal -framework QuartzCore -framework Foundation -framework CoreGraphics
 codesign -s - -f "$app"
-runtime=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; print([r["identifier"] for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"]=="iOS"][-1])')
-type=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys; r=[r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"]=="iOS"][-1]; print([t["identifier"] for t in r["supportedDeviceTypes"] if t["name"].startswith(("iPhone 16","iPhone 17"))][0])')
+read -r runtime type < <(xcrun simctl list runtimes -j | python3 -c '
+import json, sys
+found = [(r["identifier"], t["identifier"]) for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"] == "iOS" for t in r["supportedDeviceTypes"] if t["name"].startswith(("iPhone 16", "iPhone 17"))]
+print(*found[-1])')
 echo "$type on $runtime"
 dev=$(xcrun simctl create tv "$type" "$runtime"); xcrun simctl boot "$dev"; xcrun simctl bootstatus "$dev" > /dev/null
 limit() { perl -e 'alarm shift; exec @ARGV' "$@"; }   # a permission question on the runner would hold osascript for good
@@ -37,19 +39,15 @@ fi
 name=$(basename "$sim" .app)
 limit 15 osascript -e "tell application \"System Events\" to tell process \"$name\" to get name of every menu item of menu 1 of every menu bar item of menu bar 1" || true
 limit 15 osascript -e "tell application \"System Events\" to tell process \"$name\" to click (first menu item of menu 1 of menu item \"External Displays\" of menu 1 of menu bar item \"I/O\" of menu bar 1 whose name contains \"1080\")" || true
-sleep 8
-xcrun simctl io "$dev" enumerate | grep -iE 'class|size|Port:|width|height|display' | head -40 || true
-xcrun simctl io "$dev" screenshot --display=internal "$out/phone.png" || true
-xcrun simctl io "$dev" screenshot --display=external "$out/tv.png" || true
-sleep 15; xcrun simctl io "$dev" screenshot --display=internal "$out/phone-back.png" || true
-colour() { sips -s format bmp "$1" --out "$1.bmp" > /dev/null && python3 - "$1" <<'P'
-import struct, sys
-b = open(sys.argv[1] + '.bmp', 'rb').read(); off, = struct.unpack_from('<I', b, 10); w, h, _, bits = struct.unpack_from('<iiHH', b, 18); n = bits // 8; row = (w * n + 3) // 4 * 4
-at = lambda x, y: tuple(b[off + y * row + x * n:][:3][::-1]); H = abs(h)
-red = sum(at(x * w // 40, y * H // 40)[0] > 200 for x in range(40) for y in range(40)) / 1600
-print(f"{sys.argv[1].split('/')[-1]}: {w}x{H}, red over {red:.0%}")
-P
+look() {   # small pictures of both screens go into the log as text
+  sleep "$1"; echo "== $2 $(date +%T)"
+  for d in internal external; do
+    xcrun simctl io "$dev" screenshot --display=$d "$out/$2-$d.png" > /dev/null 2>&1 || { echo "$2-$d: none"; continue; }
+    sips -Z 220 -s format jpeg -s formatOptions 50 "$out/$2-$d.png" --out "$out/$2-$d.jpg" > /dev/null; echo "PICTURE $2-$d $(base64 < "$out/$2-$d.jpg" | tr -d '\n')"
+  done
 }
-for p in phone tv phone-back; do colour "$out/$p.png" || true; done   # the TV all red, the phone not, then the phone red again
-xcrun simctl shutdown "$dev"; sed 's/^.*TV\[/[/' "$out/tv.log" | head -60
+look 4 early; look 6 late
+xcrun simctl io "$dev" enumerate | grep -iE 'class|size|Port:|width|height|display' | head -40 || true
+look 20 after
+xcrun simctl shutdown "$dev"; cut -c12-300 "$out/tv.log" | head -60
 grep -q 'the game is on it' "$out/tv.log" && grep -q 'back on the phone' "$out/tv.log"
