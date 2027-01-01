@@ -99,6 +99,8 @@ jobs:
       - name: Less load while the phone is hot
         if: always()
         run: clang -Wall -Wextra -Werror fifa23/heat/test.c -o "$RUNNER_TEMP/heat_test" && "$RUNNER_TEMP/heat_test"
+      - name: Written pages test
+        run: clang -Wall -Wextra -Werror fifa23/submit/test.c -o "$RUNNER_TEMP/submit_test" && "$RUNNER_TEMP/submit_test"
       - name: Picture settings, on the CPU and the GPU
         if: always()
         run: clang -Wall -Wextra -Werror -fobjc-arc fifa23/picture/test.m -framework Foundation -framework Metal -framework CoreGraphics -o "$RUNNER_TEMP/pic_test" && "$RUNNER_TEMP/pic_test"

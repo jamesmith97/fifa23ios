@@ -1,0 +1,67 @@
+diff --git a/dm/gfx/nvn/hle_nvn.c b/dm/gfx/nvn/hle_nvn.c
+index 244ca91..2da20d4 100644
+--- a/dm/gfx/nvn/hle_nvn.c
++++ b/dm/gfx/nvn/hle_nvn.c
+@@ -1418,6 +1418,9 @@ static void tsummary(uint64_t frame) {
+           LOG("[nvn] vertex bindings up to frame %llu: per frame address lookups %.0f / reused %.0f, vertex table writes %.0f / skipped %.0f", frame,
+               (v[0] - prev[0]) / nf, (v[1] - prev[1]) / nf, (v[2] - prev[2]) / nf, (v[3] - prev[3]) / nf); }
+       memcpy(prev, v, sizeof prev); pf = frame; }
++    { void nvn_note_stats(uint64_t *, uint64_t *, uint64_t *); static uint64_t pv[3], pf; uint64_t v[3]; nvn_note_stats(&v[0], &v[1], &v[2]);
++      if (pf && frame > pf) { double nf = (double)(frame - pf); LOG("[nvn] storage writes noted up to frame %llu: per frame walked %.0f (%.0f pages) / kept %.0f", frame, (v[0] - pv[0]) / nf, (v[2] - pv[2]) / nf, (v[1] - pv[1]) / nf); }
++      memcpy(pv, v, sizeof pv); pf = frame; }
+     { static uint64_t pi, pc, pd, pf; uint64_t ci = atomic_load(&g_cum_sub_instr), cc = atomic_load(&g_cum_sub_cpu_ns), ps_, dr_; mtl_stats(&ps_, &dr_);   // translation layer
+       if (pf && frame > pf && dr_ > pd) LOG("[nvn] translation up to frame %llu: %.0f instructions per draw, submit per frame %.2f M instructions / CPU %.3f ms, %.0f draws per frame", frame,
+           (double)(ci - pi) / (double)(dr_ - pd), (ci - pi) / 1e6 / (double)(frame - pf), (cc - pc) / 1e6 / (double)(frame - pf), (double)(dr_ - pd) / (double)(frame - pf));
+diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
+index 4212889..1067947 100644
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -605,15 +605,21 @@ static int sbw_slot(uint64_t pg, int add) {   // open addressing; −1 = not the
+     return -1;
+ }
+ enum { SBW_GPU = 1, SBW_REPORT = 2 };
++#include "pages.h"
++static sbm_ent g_sbm[SBM_N]; static uint64_t g_sbm_walk, g_sbm_kept, g_sbm_pages;   // notes walked / found kept, pages walked (nvn_note_stats)
++void nvn_note_stats(uint64_t *walk, uint64_t *kept, uint64_t *pages) { *walk = g_sbm_walk; *kept = g_sbm_kept; *pages = g_sbm_pages; }
+ static uint32_t g_sbw_gen;   // bumped by every write noted that this submission's shadows must respect (a cached shadow made before it is checked again)
+ static void sbw_note(uint64_t lo, uint64_t n, int src) {
+     if (src == SBW_GPU) g_sbw_gen++;
+     if (!n || n > (uint64_t)SBW_PAGES << 12) { if (src == SBW_GPU) g_sbw_over = 1; return; }   // a report too large to keep cannot happen (16 bytes)
++    sbm_ent *kept = sbm_slot(g_sbm, lo, n); if (sbm_has(kept, lo, n, g_pend_gen, src)) { g_sbm_kept++; return; }
++    g_sbm_walk++; g_sbm_pages += ((lo + n - 1) >> 12) - (lo >> 12) + 1;
+     for (uint64_t pg = lo >> 12; pg <= (lo + n - 1) >> 12; pg++) { int k = sbw_slot(pg, 1); if (k < 0) { g_sbw_over = 1; return; } g_sbwp[k].src |= (uint8_t)src; }
++    sbm_put(kept, lo, n, g_pend_gen, src);
+ }
+ static int sbw_hits(uint64_t lo, uint64_t hi) { if (!g_nsbw) return 0; for (uint64_t pg = lo >> 12; pg <= (hi - 1) >> 12; pg++) { int k = sbw_slot(pg, 0); if (k >= 0 && (g_sbwp[k].src & SBW_GPU)) return 1; } return 0; }
+ static inline unsigned pend_bucket(uint64_t page) { return (unsigned)((page * 0x9E3779B97F4A7C15ull) >> 53) & (PEND_HB - 1); }
+-static void pend_reset(void) { g_npend = g_pend_over = g_nupd = g_npnode = g_nwide = g_nsbw = g_sbw_over = 0; if (!++g_pend_gen) { memset(g_pend_hgen, 0, sizeof g_pend_hgen); memset(g_sbwp, 0, sizeof g_sbwp); g_pend_gen = 1; } }
++static void pend_reset(void) { g_npend = g_pend_over = g_nupd = g_npnode = g_nwide = g_nsbw = g_sbw_over = 0; if (!++g_pend_gen) { memset(g_pend_hgen, 0, sizeof g_pend_hgen); memset(g_sbwp, 0, sizeof g_sbwp); memset(g_sbm, 0, sizeof g_sbm); g_pend_gen = 1; } }
+ static void vc_gpu_write(uint64_t dst, uint64_t n);   // kept index ranges under the written range are not trusted again (ix_range)
+ static int pend_add(uint64_t dst, uint64_t n, int kind) {
+     vc_gpu_write(dst, n);
+@@ -678,6 +684,7 @@ void *objc_autoreleasePoolPush(void); void objc_autoreleasePoolPop(void *);
+ static void *g_sub_pool;
+ static int tbdr_on(void);
+ 
++#include "where.h"
+ static uint64_t g_sub_serial;   // Submission index (used by the parallel precompile's 'predict only once per submission')
+ void mtl_sub_begin(void) {
+     mtl_init(); g_sub_serial++; g_seg = 0; seg_clk_put(g_sclk); g_sclk = NULL; g_rc_npend = 0; g_rc_skip = 0;
+@@ -685,7 +692,7 @@ void mtl_sub_begin(void) {
+     defer_reset();
+     warm_claim();
+     if (g_cb) MDIE("submit re-entered");
+-    g_sub_thread = pthread_self(); atomic_store(&g_sub_thread_set, 1);
++    g_sub_thread = pthread_self(); atomic_store(&g_sub_thread_set, 1); wh_begin();
+     atomic_store(&g_last_commit_error, 0);
+     g_sub_pool = objc_autoreleasePoolPush();
+     g_cb = rec_cb_new();
+@@ -1294,7 +1301,7 @@ uint64_t mtl_sub_commit(void) {
+     g_alloc_fence[g_alloc_cur] = fence;
+     g_cb = nil;
+     g_commit_blocks = nil;
+-    objc_autoreleasePoolPop(g_sub_pool); g_sub_pool = NULL;
++    objc_autoreleasePoolPop(g_sub_pool); g_sub_pool = NULL; wh_end();
+     return fence;
+ }
+ 

@@ -60,6 +60,9 @@ git apply "$here/tv/tv.patch"
 # Less load while the phone is hot
 cp "$here/heat/heat.h" dm/ios/Sources/
 git apply "$here/heat/heat.patch"
+# Cheaper notes of what a submission writes, and where the submit thread spends its time in the log
+cp "$here"/submit/{pages,where}.h dm/gfx/nvn/
+git apply "$here/submit/submit.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
         NSPhotoLibraryAddUsageDescription: "บันทึกรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
 grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml
