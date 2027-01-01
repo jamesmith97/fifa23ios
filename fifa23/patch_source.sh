@@ -60,10 +60,12 @@ git apply "$here/tv/tv.patch"
 # Less load while the phone is hot
 cp "$here/heat/heat.h" dm/ios/Sources/
 git apply "$here/heat/heat.patch"
+# and the menus stay the same size when it does
+cp "$here/heat/patches.py" dm/games/01001C8016B4E000/
 # Cheaper notes of what a submission writes, and where the submit thread spends its time in the log
 cp "$here"/submit/{pages,where}.h dm/gfx/nvn/
 git apply "$here/submit/submit.patch"
-# Fewer spectators, in place of the made frames (off since build 40: ToTo prefers the game's own 30 in those scenes)
+# Fewer spectators, in place of the made frames (off since build 41: ToTo prefers the game's own 30 in those scenes)
 cp "$here/crowd/crowd.h" dm/gfx/nvn/
 git apply "$here/crowd/crowd.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
