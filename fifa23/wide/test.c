@@ -4,13 +4,21 @@
 #include <stdio.h>
 #define PIC_STATE
 #include "../picture/pes_picture.h"
-enum { OBS_F23_CAMERA, OBS_F23_WINDOW, OBS_F23_MENUS, OBS_F23_MENUS_SET };
-static void (*gate[4])(const uint64_t *); static void gate_obs_set(int i, void (*f)(const uint64_t *)) { gate[i] = f; }
+enum { OBS_F23_CAMERA, OBS_F23_WINDOW, OBS_F23_MENUS, OBS_F23_MENUS_SET, OBS_F23_PLAY };
+#define WIDE_LOG(...) (void)snprintf(NULL, 0, __VA_ARGS__)
+static void (*gate[12])(const uint64_t *); static void gate_obs_set(int i, void (*f)(const uint64_t *)) { gate[i] = f; }
 #include "wide.h"
 static int near_(double a, double b) { return fabs(a - b) < 1e-3 * fabs(b) + 1e-6; }
 int main(void) {
     static const struct { double w, h; } screens[] = {{932, 430}, {896, 414}, {667, 375}, {1194, 834}, {1024, 768}, {1920, 1080}};
     static const char *const fits[] = {"fit", "fill", "stretch", "wide"};
+    // the present pass covers the place of the picture with wide in play, not in menus, and as ever otherwise; the game draws for 16:9 while it does not
+    pic_screen(932, 430); pic_setting("DM_PICTURE_FIT", "wide"); float a, b;
+    assert(!pic_over()); pic_wide(&a, &b); assert(a == 1 && b == 1);
+    static const int play[8] = {1, 1, 1, 0, 0, 0, 0, 0};
+    for (int i = 0; i < 8; i++) for (int was = 0; was < 2; was++) { g_pic_play = was; gate[4 + i](NULL); assert(g_pic_play == play[i] && pic_over() == play[i]); pic_wide(&a, &b); assert((a > 1.2f) == play[i]); }
+    for (int i = 0; i < 2; i++) { g_pic_play = i; pic_setting("DM_PICTURE_FIT", "stretch"); assert(pic_over()); pic_setting("DM_PICTURE_FIT", "fit"); assert(!pic_over()); }
+    gate[4](NULL);
     for (unsigned i = 0; i < sizeof screens / sizeof *screens; i++) for (int f = 0; f < 4; f++) {
         double w = screens[i].w, h = screens[i].h, r[4], fit[4]; pic_screen(w, h);
         pic_setting("DM_PICTURE_FIT", "fit"); pic_rect(w, h, fit); pic_setting("DM_PICTURE_FIT", fits[f]); pic_rect(w, h, r);

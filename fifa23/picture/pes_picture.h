@@ -15,9 +15,9 @@ static const char *const pic_look[PIC_LOOKS + 1] = {"natural", "vivid", "extra",
 static const float pic_looks[PIC_LOOKS][4] = {{1, 1, 1, 0}, {1.03f, 1.12f, 1.2f, 0}, {1.06f, 1.25f, 1.4f, 0}};
 static const char *const pic_fits[PIC_FITS] = {"fit", "fill", "stretch", "wide"};
 #ifdef PIC_STATE
-_Atomic float g_pic[PIC_N] = {1, 1, 1, 0, 0}; _Atomic int g_pic_fit, g_pic_off; _Atomic float g_pic_shape = 16.0f / 9; int g_pic_look; float g_pic_own[4] = {1, 1, 1, 0};
+_Atomic float g_pic[PIC_N] = {1, 1, 1, 0, 0}; _Atomic int g_pic_fit, g_pic_off, g_pic_play; _Atomic float g_pic_shape = 16.0f / 9; int g_pic_look; float g_pic_own[4] = {1, 1, 1, 0};
 #else
-extern _Atomic float g_pic[PIC_N]; extern _Atomic float g_pic_shape; extern _Atomic int g_pic_fit, g_pic_off;   // off: the untouched picture, while the player compares
+extern _Atomic float g_pic[PIC_N]; extern _Atomic float g_pic_shape; extern _Atomic int g_pic_fit, g_pic_off, g_pic_play;   // off: the untouched picture, while the player compares; play: a match is being played, no menu is open (fifa23/wide)
 extern int g_pic_look; extern float g_pic_own[4];   // main thread only: the look, and the custom look's values
 #endif
 static inline int pic_index(const char *v, const char *const *names, int n) { for (int i = 0; v && i < n; i++) if (!strcmp(v, names[i])) return i; return 0; }
@@ -45,10 +45,12 @@ static inline void pic_rect(double w, double h, double r[4]) {
     if (fit < PIC_STRETCH) { if ((w / h > 16.0 / 9.0) == (fit == PIC_FIT)) pw = h * 16.0 / 9.0; else ph = w * 9.0 / 16.0; }
     r[0] = floor((w - pw) / 2); r[1] = floor((h - ph) / 2); r[2] = pw; r[3] = ph;
 }
+// Whether the game's picture covers that place whatever its shape (the present pass), or stands in it with bars. "wide" covers it in play only: menus have a 16:9 backdrop, and stand as with "fit"
+static inline int pic_over(void) { int fit = g_pic_fit; return fit == PIC_STRETCH || (fit == PIC_WIDE && g_pic_play); }
 // The screen the picture is on (front_ios.m, pes_tv.h), and how much more than 16:9 the game has to show on it: times the width, times the height
 static inline void pic_screen(double w, double h) { if (w > 0 && h > 0) g_pic_shape = (float)(w / h); }
 static inline void pic_wide(float *x, float *y) {
-    float k = g_pic_fit == PIC_WIDE ? g_pic_shape * 9 / 16 : 1; *x = k > 1 ? k : 1; *y = k < 1 ? 1 / k : 1;
+    float k = g_pic_fit == PIC_WIDE && g_pic_play ? g_pic_shape * 9 / 16 : 1; *x = k > 1 ? k : 1; *y = k < 1 ? 1 / k : 1;
 }
 // What the shader is given after the crop's eight numbers; w and h are the source texture's
 static inline void pic_uniforms(float u[8], double w, double h) {

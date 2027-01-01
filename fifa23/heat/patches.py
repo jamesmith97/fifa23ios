@@ -22,6 +22,15 @@ OBS = {'4b713267a882da35b4789a5e45823ac4': [
     (0x984e10, 24, '4ea91d20', 'what a camera sees, before SetViewWindow'),
     (0xc4b424, 25, 'd10243a1', "the menus' projection, before it is set"),
     (0xc4b46c, 26, 'bc5e83a1', "the menus' projection, after it is set"),
+    # when a match is being played and when a menu is open, for the same setting
+    (0x10230b0, 28, 'a9bd7bfd', 'play: BallTouch'),
+    (0x1024994, 29, 'f9402808', 'play: ExitPauseMenu'),
+    (0xfeba18, 30, 'd10103ff', 'play: PresDoneEnterGameTransition'),
+    (0x1024420, 31, 'd10103ff', 'menus: EnterPauseMenu'),
+    (0x101d434, 32, 'd10103ff', 'menus: GameOver'),
+    (0x101c188, 33, 'd10483ff', 'menus: EnterKitSelect'),
+    (0x1025198, 34, 'd10103ff', 'menus: EnterSideSelect'),
+    (0x1025298, 35, 'd10103ff', 'menus: EnterTeamSelect'),
     # and where the manager's names come out of a save, cut to 32 bytes (fifa23/names/names.h)
     (0x2374088, 27, 'b9012660', 'the names of a career, in DataController::FillUserInfo'),
 ]}

@@ -15,14 +15,12 @@ diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
 index 3ca5872..bad373d 100644
 --- a/dm/gfx/nvn/nvn_mtl.m
 +++ b/dm/gfx/nvn/nvn_mtl.m
-@@ -7109,6 +7109,7 @@ static void ptrfix_bind(id<MTL4RenderCommandEncoder> en, NvShader *vs, int insta
+@@ -7109,4 +7109,5 @@ static void ptrfix_bind(
  }
  
- #include "crowd.h"
 +#include "wide.h"
  static _Atomic int g_crowd = -1;   // DM_CROWD
  void mtl_set_crowd(int level) { atomic_store(&g_crowd, level); }
- // The crowd setting on one draw: 0 = drop it, else dw / di point at the draw that is left. The first draws of each kind go to the log, as they are and as they are left
 diff --git a/dm/host/dm.h b/dm/host/dm.h
 index 6a246f3..bfde51a 100644
 --- a/dm/host/dm.h
@@ -32,7 +30,7 @@ index 6a246f3..bfde51a 100644
         OBS_UE_MALLOC = 21,                                       // DRAGON QUEST VII Reimagined 1.2.0: Unreal's allocator object just made (hle_uemalloc.c)
         OBS_DD_POINTER = 22,                                    // Darkest Dungeon 1.3.0: after input polling, before UI update
 -       OBS_MAX = 23 };
-+       OBS_F23_CAMERA = 23, OBS_F23_WINDOW = 24, OBS_F23_MENUS = 25, OBS_F23_MENUS_SET = 26,   // FIFA 23 1.0.3: the picture in the screen's own shape (wide.h)
++       OBS_F23_CAMERA = 23, OBS_F23_WINDOW = 24, OBS_F23_MENUS = 25, OBS_F23_MENUS_SET = 26, OBS_F23_PLAY = 28,   // FIFA 23 1.0.3: the picture in the screen's own shape (wide.h)
 +       OBS_MAX = 27 };
  void gate_obs_set(int id, void (*fn)(const uint64_t *regs));
  int gate_obs_present(int id);
