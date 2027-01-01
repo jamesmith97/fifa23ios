@@ -1,4 +1,4 @@
-// Fewer spectators (DM_CROWD: 0 none, 1 half, 2 all). The crowd is drawn by vertex shaders of its own (shader_map.tsv, crowd*.fxo), in the colour, depth and shadow passes alike, so the
+// Fewer spectators (DM_CROWD: 0 none, 1 few = a quarter, 2 half, 3 all). The crowd is drawn by vertex shaders of its own (shader_map.tsv, crowd*.fxo), in the colour, depth and shadow passes alike, so the
 // setting holds in all of them. Seats, and the passes that work out the stands' light, stay as they are. Pure, so test.c runs it anywhere
 #pragma once
 #include <string.h>
@@ -20,13 +20,13 @@ static inline int crowd_kind(const char *vs_key) {
     for (unsigned i = 0; i < sizeof t / sizeof *t; i++) if (!strncmp(vs_key, t[i].key, 16)) return t[i].kind;
     return CROWD_NOT;
 }
-// What is left of a draw: 0 = drop it, else its count and instances are set. An instanced draw loses half its instances; flat people without instances half their index or vertex count, in
-// whole quads (12 is also whole triangles); a 3D person without instances is left whole, half a count would be half a body. Indirect draws (counts on the GPU) stay whole at half
+// What is left of a draw: 0 = drop it, else its count and instances are set. An instanced draw keeps its share of the instances; flat people without instances that of their index or vertex count, in
+// whole quads (12 is also whole triangles); a 3D person without instances is left whole, a part of the count would be a part of a body. Indirect draws (counts on the GPU) stay whole unless all go
 static inline int crowd_cut(int level, int kind, int indirect, int32_t *count, int32_t *instances) {
-    if (kind == CROWD_NOT || level >= 2) return 1;
+    if (kind == CROWD_NOT || level >= 3) return 1;
     if (level <= 0) return 0;
     if (indirect) return 1;
-    if (*instances > 1) *instances = (*instances + 1) / 2;
-    else if (kind == CROWD_FLAT && *count >= 24) *count = *count / 24 * 12;
+    if (*instances > 1) *instances = (int32_t)(((int64_t)*instances * level + 3) / 4);
+    else if (kind == CROWD_FLAT && *count >= 24) { int64_t n = (int64_t)*count * level / 48 * 12; *count = n < 12 ? 12 : (int32_t)n; }
     return 1;
 }

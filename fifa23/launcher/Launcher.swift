@@ -219,7 +219,7 @@ private let optionNames: [String: String] = [
     "Game default": "ตามเกม", "30 fps": "30", "60 fps": "60", "Docked": "ต่อทีวี", "Handheld": "พกพา",
     "Standard": "ปกติ", "Fit": "เห็นครบ", "Fill": "ซูมตัดขอบ", "Stretch": "ยืดเต็มจอ",
     "Natural": "ธรรมชาติ", "Vivid": "สดใส", "Extra vivid": "สดจัด", "Custom": "กำหนดเอง",
-    "All": "เต็ม", "Half": "ครึ่งเดียว", "None": "ไม่มี",
+    "Off": "ปิด", "Few": "น้อย", "Half": "ครึ่งนึง", "Full": "เต็ม",
 ]
 /// Read once, when the game starts. The rest change in the running game (front_ios.m dm_setting_live).
 private let restartSettings: Set<String> = ["DM_FPS_TARGET", "DM_RENDER_SCALE", "DM_OPMODE", "DM_LANG", "DM_ANISO", "DM_FPS_HOLD", "DM_METAL_HUD", "DM_PAD_LABELS"]
