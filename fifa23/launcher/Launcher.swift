@@ -201,7 +201,17 @@ private let supportQR = URL(string: "https://github.com/jamesmith97/pes2018-ios/
 private let padLabels = Setting(env: "DM_PAD_LABELS", kind: "toggle", label: "Thai button names", note: "", def: "1",
                                 options: nil, min: nil, max: nil, step: nil, section: "Controls")
 
+/// The chat button over the running game (fifa23/chat).
+private let chatButton = Setting(env: "DM_CHAT", kind: "toggle", label: "Chat button in game", note: "", def: "1",
+                                 options: nil, min: nil, max: nil, step: nil, section: "Game")
+
+@_silgen_name("dm_chat_start") private func chatStart()
+@_silgen_name("dm_chat_show") private func chatShow(_ playing: Int32)
+@_silgen_name("dm_chat_bubble") private func chatBubble() -> UnsafeMutableRawPointer
+@_silgen_name("dm_chat_place") private func chatPlace()
+
 private let settingNames: [String: String] = [
+    "DM_CHAT": "ปุ่มแชทขณะเล่น",
     "DM_FPS_TARGET": "อัตราเฟรม", "DM_RENDER_SCALE": "ความละเอียดภาพ", "DM_OPMODE": "โหมดเครื่อง",
     "DM_PRESENT_UPSCALE": "เพิ่มความคมภาพ", "DM_LANG": "ภาษาในเกม", "DM_PICTURE_FIT": "ขนาดภาพ",
     "DM_HUD": "แสดง HUD ขณะเล่น", "DM_TOUCH_HAPTICS": "สั่นเมื่อแตะปุ่ม", "DM_RUMBLE": "สั่นตามเกม",
@@ -523,6 +533,7 @@ private struct LauncherView: View {
     @State private var removingKey = false
     @State private var pickingModFolder = false
     @State private var deleting: String?
+    @State private var unread = 0   // chat messages since the page was last open
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var ready: Bool { resources.external ? resources.ready : bundledProblem == nil }
@@ -566,7 +577,9 @@ private struct LauncherView: View {
         .foregroundStyle(Look.text)
         .environment(\.locale, Locale(identifier: "th"))
         .preferredColorScheme(.dark)
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("FFChatUnread"))) { unread = $0.object as? Int ?? 0 }
         .task {
+            chatStart()
             if resources.external { resources.rescan() }
             fputs("launcher: memory: \(memory.raised ? "raised" : "not raised"), limit \(gigabytes(memory.limit)) of \(gigabytes(Double(ProcessInfo.processInfo.physicalMemory)))\n", stderr)
             mods.takeDropped()
@@ -660,6 +673,8 @@ private struct LauncherView: View {
             HStack(spacing: 10) {
                 Button { show(.update); update.look() } label: { pill(update.state == .new ? "มีอัปเดตใหม่" : "อัปเดต", update.state == .new ? "arrow.down.circle.fill" : "arrow.down.circle", phone, lit: update.state == .new) }.buttonStyle(.plain)
                 Button { show(.key) } label: { pill("คีย์", gate.key == nil ? "key" : "key.fill", phone) }.buttonStyle(.plain).accessibilityHint(gate.key == nil ? "ยังไม่มีคีย์" : "มีคีย์แล้ว")
+                Button { chatShow(0) } label: { pill(unread > 99 ? "แชท 99+" : unread > 0 ? "แชท \(unread)" : "แชท", "bubble.left.and.bubble.right.fill", phone, lit: unread > 0) }.buttonStyle(.plain)
+                    .accessibilityHint(unread > 0 ? "มี \(unread) ข้อความใหม่" : "คุยกับผู้เล่น FIFA 23 และ PES 2018")
                 Button { show(.about) } label: {
                     Text("by JPCPhone").font(.footnote).foregroundStyle(Look.dim).frame(minHeight: 44).contentShape(.rect)
                 }.buttonStyle(.plain)
@@ -1069,7 +1084,7 @@ extension ResourceRole: CaseIterable {
 private func settingsHere() -> [Setting]? {
     guard let url = Bundle.main.resourceURL?.appendingPathComponent("dm/launcher.json"), let data = try? Data(contentsOf: url) else { return nil }
     guard let file = try? JSONDecoder().decode(SettingsFile.self, from: data), !file.settings.isEmpty else { fputs("[RED] launcher: dm/launcher.json cannot be read; starting the game\n", stderr); return nil }
-    return file.settings.map(Thai.offer) + [padLabels]
+    return file.settings.map(Thai.offer) + [chatButton, padLabels]
 }
 
 // MARK: - The gear in the game
@@ -1130,9 +1145,10 @@ private struct GamePanel: View {
     private func resetPicture() { for s in m.settings where s.env.hasPrefix("DM_PIC_") { m.set(s, s.def) } }
 }
 
-/// Lies over the pad: only the gear and the open panel take touches, so the game can be played beside them.
+/// Lies over the pad: only the gear, the chat button and the open panel take touches, so the game can be played beside them.
 private final class GearView: UIView {
     private let gear = UIButton(type: .custom)
+    private let chat = Unmanaged<UIView>.fromOpaque(chatBubble()).takeUnretainedValue()
     private let model: LauncherModel
     private weak var parent: UIViewController?
     private var panel: UIHostingController<GamePanel>?
@@ -1147,6 +1163,8 @@ private final class GearView: UIView {
         gear.tintColor = .white; gear.backgroundColor = UIColor(white: 0, alpha: 0.35); gear.alpha = 0.7; gear.accessibilityLabel = "ตั้งค่า"
         gear.addTarget(self, action: #selector(toggle), for: .touchUpInside)
         addSubview(gear)
+        chat.isHidden = model.values["DM_CHAT"] == "0"; addSubview(chat)
+        if !chat.isHidden { chatStart() }
         watch = model.$values.sink { [weak self] values in self?.send(values) }
     }
     required init?(coder: NSCoder) { nil }
@@ -1154,7 +1172,7 @@ private final class GearView: UIView {
     private func send(_ values: [String: String]) {
         for (env, value) in values where sent[env] != value {
             sent[env] = value
-            if !restartSettings.contains(env) { settingLive(env, value) }
+            if env == "DM_CHAT" { chat.isHidden = value == "0" } else if !restartSettings.contains(env) { settingLive(env, value) }
         }
     }
 
@@ -1171,12 +1189,14 @@ private final class GearView: UIView {
         super.layoutSubviews()
         let safe = bounds.inset(by: superview?.safeAreaInsets ?? .zero), u = min(bounds.height / 430, 1.3), r = 15 * u   // DmGamepad.m's unit and top row: right of the pencil
         gear.frame = CGRect(x: safe.midX + 138 * u - r, y: safe.minY + 22 * u - r, width: 2 * r, height: 2 * r); gear.layer.cornerRadius = r
+        chatPlace()
         let height = min(safe.height - 16, 620)
         panel?.view.frame = CGRect(x: safe.minX + 4, y: safe.minY + (safe.height - height) / 2, width: min(460, safe.width * 0.56), height: height)
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if let view = panel?.view, view.frame.contains(point) { return super.hitTest(point, with: event) ?? view }
+        if !chat.isHidden, chat.frame.insetBy(dx: -4, dy: -4).contains(point) { return chat }
         return gear.frame.insetBy(dx: -6, dy: -6).contains(point) ? gear : nil
     }
 }

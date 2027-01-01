@@ -19,6 +19,8 @@ grep -q Sources/ReportBody.swift dm/ios/tools/compile_check.py
 cp "$here"/access/{License,Updates}.swift dm/ios/Sources/
 sed -i.bak "s#f'{ios}/Sources/Report.swift'#f'{ios}/Sources/License.swift', f'{ios}/Sources/Updates.swift', &#" dm/ios/tools/compile_check.py
 grep -q Sources/License.swift dm/ios/tools/compile_check.py
+# The players' chat, one room with the PES 2018 app
+cp "$here/chat/Chat.m" dm/ios/Sources/
 # iPhones before the A17 Pro have no BC textures: convert them on the GPU as they are uploaded
 cp "$here"/bc/bcx_gpu.[hm] dm/gfx/tex/
 python3 "$here/bc/embed.py" dm/gfx/tex/bcx_msl.inc "$here"/bc/bcx_tables.h "$here"/bc/bcx_core.h "$here"/bc/bcx_kernel.metal
@@ -72,7 +74,7 @@ git apply "$here/crowd/crowd.patch"
 cp "$here/wide/wide.h" dm/gfx/nvn/
 git apply "$here/wide/wide.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
-        NSPhotoLibraryAddUsageDescription: "บันทึกรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
+        NSPhotoLibraryAddUsageDescription: "บันทึกรูปจากแชทหรือรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
 grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml
 # The A18 target lets the compiler use instructions that an M1 iPad does not have (nxnative saw SIGILL); the A13 (iPhone 11) is the oldest chip supported
 sed -i.bak 's/-mcpu=apple-a18/-mcpu=apple-a13/' dm/ios/project.yml dm/ios/tools/compile_check.py
