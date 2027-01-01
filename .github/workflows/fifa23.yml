@@ -205,6 +205,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/add/${app}dm"; mv "$RUNNER_TEMP/thai" "$RUNNER_TEMP/add/${app}dm/thai"
           echo "$GITHUB_RUN_NUMBER" > "$RUNNER_TEMP/add/${app}dm/build.txt"   # bug reports name the build
           (cd "$RUNNER_TEMP/add" && zip -qr "$RUNNER_TEMP/FIFA23.ipa" Payload)
+          bash "$GITHUB_WORKSPACE/fifa23/ram/sign.sh" "$RUNNER_TEMP/FIFA23.ipa"   # asks iOS for more memory
       - name: Send the app and log to the private release
         if: always() && env.READY == 'true'
         run: |
