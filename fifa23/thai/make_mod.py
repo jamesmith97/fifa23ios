@@ -6,7 +6,7 @@ import csv, re, struct, sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
-import ea, fonts, t3db
+import ea, fonts, length, t3db
 
 KANIT = Path(__file__).parent / 'kanit'
 RUN = re.compile('[\u0e01-\u0e5b]{12,}')
@@ -45,7 +45,9 @@ def translate(rows, thai, thaifont, used):
             new = RUN.sub(lambda m: '\u200b'.join(word_tokenize(m[0], engine='newmm')), new)   # Thai has no spaces: where a line may break
             new = thaifont.spell(new)
             if b'\r\n' in (t or b''): new = new.replace('\n', '\r\n') + ('\r\n' if t.endswith(b'\r\n') else '')
-            used.add(k); t = new.encode()
+            new = length.fit(new, t)
+            assert new, f'{k}: too long for the game, shorten the translation (length.py)'
+            used.add(k); t = new
         out.append((h, i, t))
     return out
 
