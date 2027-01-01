@@ -73,6 +73,9 @@ git apply "$here/crowd/crowd.patch"
 # The picture in the shape of the screen, without bars and not stretched
 cp "$here/wide/wide.h" dm/gfx/nvn/
 git apply "$here/wide/wide.patch"
+# Names in a career's save, cut in the middle of a Thai letter
+cp "$here/names/names.h" dm/gfx/nvn/
+git apply "$here/names/names.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
         NSPhotoLibraryAddUsageDescription: "บันทึกรูปจากแชทหรือรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
 grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml

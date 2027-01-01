@@ -22,4 +22,6 @@ OBS = {'4b713267a882da35b4789a5e45823ac4': [
     (0x984e10, 24, '4ea91d20', 'what a camera sees, before SetViewWindow'),
     (0xc4b424, 25, 'd10243a1', "the menus' projection, before it is set"),
     (0xc4b46c, 26, 'bc5e83a1', "the menus' projection, after it is set"),
+    # and where the manager's names come out of a save, cut to 32 bytes (fifa23/names/names.h)
+    (0x2374088, 27, 'b9012660', 'the names of a career, in DataController::FillUserInfo'),
 ]}

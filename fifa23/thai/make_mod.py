@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import ea, fonts, length, t3db
 
 KANIT = Path(__file__).parent / 'kanit'
+NAMES = {'CM_DefaultFirstName': 'คุณ', 'CM_DefaultLastName': 'ผู้จัดการ'}   # the manager's until the player types one: a save keeps 32 bytes of each, ten Thai letters (names/names.h)
 RUN = re.compile('[\u0e01-\u0e5b]{12,}')
 
 
@@ -40,7 +41,10 @@ def translate(rows, thai, thaifont, used):
     out = []
     for h, i, t in rows:
         k = (i or b'').decode()
-        if k in thai:
+        if k in NAMES and k in thai:
+            new = thaifont.spell(NAMES[k]).encode(); assert len(new) < 32, k
+            used.add(k); t = new
+        elif k in thai:
             new = thai[k].replace('\r\n', '\n').strip('\n')
             new = RUN.sub(lambda m: '\u200b'.join(word_tokenize(m[0], engine='newmm')), new)   # Thai has no spaces: where a line may break
             new = thaifont.spell(new)
