@@ -493,6 +493,15 @@ private struct MemoryAllowance {
         return list["com.apple.developer.kernel.increased-memory-limit"] as? Bool == true
     }()
 }
+/// The free disk space when it is too little, else nil. On a phone whose limit is under one and a half times the game's 3.2 GB pool, part of the game's memory is in files (guest_file.h, GF_START_FREE);
+/// without room for them iOS ends the app while a match loads.
+private func lowDisk(_ memory: MemoryAllowance) -> Double? {
+    if let test = ProcessInfo.processInfo.environment["PREVIEW_DISK"].flatMap(Double.init) { return test * 1_073_741_824 }
+    var fs = statfs()
+    guard memory.limit - memory.used < 4.8 * 1_073_741_824, statfs(NSHomeDirectory(), &fs) == 0 else { return nil }
+    let free = Double(fs.f_bavail) * Double(fs.f_bsize)
+    return free < 2.5 * 1_073_741_824 ? free : nil
+}
 private func gigabytes(_ bytes: Double) -> String { String(format: "%.1f GB", bytes / 1_073_741_824) }
 
 private struct LauncherView: View {
@@ -507,6 +516,8 @@ private struct LauncherView: View {
     @StateObject private var gate = KeyGate()
     @StateObject private var update = UpdateModel()
     @State private var code = ""
+    @State private var warningDisk = false
+    @State private var tooFull = 0.0
     @State private var typing = false   // the alert for a key code
     @State private var removingKey = false
     @State private var pickingModFolder = false
@@ -559,6 +570,7 @@ private struct LauncherView: View {
             fputs("launcher: memory: \(memory.raised ? "raised" : "not raised"), limit \(gigabytes(memory.limit)) of \(gigabytes(Double(ProcessInfo.processInfo.physicalMemory)))\n", stderr)
             mods.takeDropped()
             if ProcessInfo.processInfo.environment["PREVIEW_TYPING"] == "1" { typing = true }
+            if ProcessInfo.processInfo.environment["PREVIEW_DISK"] != nil, let free = lowDisk(memory) { tooFull = free; warningDisk = true }
             update.look { if page == .play { withAnimation(.easeOut(duration: 0.18)) { page = .update } } }
             while !Task.isCancelled {
                 memory = MemoryAllowance()
@@ -567,6 +579,9 @@ private struct LauncherView: View {
         }
     }
 
+    private func start() {
+        gate.check({ if resources.external { resources.verify(play) } else { play() } }, refused: { withAnimation(.easeOut(duration: 0.18)) { page = .key } })
+    }
     private func show(_ next: Page) { withAnimation(.easeOut(duration: 0.18)) { page = page == next ? .play : next } }
 
     // MARK: background
@@ -619,7 +634,8 @@ private struct LauncherView: View {
             }.font(.system(size: phone ? 16 : 20)).lineLimit(1).minimumScaleFactor(0.8)
             Button {
                 if !ready { withAnimation(.easeOut(duration: 0.18)) { page = .files } }
-                else { gate.check({ if resources.external { resources.verify(play) } else { play() } }, refused: { withAnimation(.easeOut(duration: 0.18)) { page = .key } }) }
+                else if let free = lowDisk(memory) { tooFull = free; warningDisk = true }
+                else { start() }
             } label: {
                 HStack(spacing: 12) {
                     if resources.busy || gate.busy { ProgressView().tint(Look.navy) } else if ready { Image(systemName: "play.fill") }
@@ -631,6 +647,10 @@ private struct LauncherView: View {
                 .shadow(color: Look.navy.opacity(0.5), radius: 20, y: 12)
             }
             .buttonStyle(.plain).disabled(resources.busy || mods.busy || gate.busy)
+            .alert("พื้นที่ว่างในเครื่องไม่พอ", isPresented: $warningDisk) {
+                Button("ยกเลิก", role: .cancel) {}
+                Button("เล่นต่อ") { start() }
+            } message: { Text("เหลือ \(gigabytes(tooFull)) เกมอาจเด้งตอนโหลดแมตช์ ลบไฟล์ในเครื่องให้ว่างอย่างน้อย 3 GB แล้วเปิดแอปใหม่") }
             HStack(spacing: 10) {
                 Button { show(.donate) } label: { pill("สนับสนุน", "heart", phone) }.buttonStyle(.plain)
                 Link(destination: contactPage) { pill("ติดต่อสอบถาม", "message", phone) }.buttonStyle(.plain)
