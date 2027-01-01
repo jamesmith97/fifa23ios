@@ -8,6 +8,10 @@ on:
     branches: [main]
     paths: ['.github/workflows/fifa23.yml', 'fifa23/**']
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'Only the pictures: preview'
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -76,6 +80,7 @@ jobs:
   # Each kind of job uses a different Mac label: a job that finds no free Mac in 15 minutes is cancelled, and the labels rarely run out together
   check:
     needs: inputs
+    if: inputs.only != 'preview'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -132,7 +137,7 @@ jobs:
           DM_GUEST_FILE=1 "$RUNNER_TEMP/ram_test"
   build:
     needs: inputs
-    if: needs.inputs.outputs.token == 'true' && needs.inputs.outputs.ready == 'true'
+    if: needs.inputs.outputs.token == 'true' && needs.inputs.outputs.ready == 'true' && inputs.only != 'preview'
     # GitHub had no free xcode-27 machine twice on 24 December, so this uses macos-26 and its older Metal compiler.
     # xcode-27 has the Metal compiler the shaders were tested with, but its Macs are often all taken; macos-15 makes the same app with Xcode 26
     strategy:

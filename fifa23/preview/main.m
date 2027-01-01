@@ -74,6 +74,12 @@ static void testEditor(UIView *pad) {
 }
 // The chat page against the made-up chat of chat_server.py: shows its messages, sends one, and opens the bar of a long press
 static UIViewController *chatPage(void) { UIViewController *c = UIApplication.sharedApplication.delegate.window.rootViewController; while (c.presentedViewController) c = c.presentedViewController; return c; }
+@interface Drag : UIPanGestureRecognizer   // a finger that went 120 to the left and far down (a recognizer without touches has no translation to set)
+@end
+@implementation Drag
+- (CGPoint)translationInView:(UIView *)v { return CGPointMake(-120, 400); }
+- (UIGestureRecognizerState)state { return UIGestureRecognizerStateEnded; }
+@end
 static void testChat(int playing) {
     NSUserDefaults *ud = NSUserDefaults.standardUserDefaults; [ud setObject:@"ผู้เล่นใหม่" forKey:@"chat_name"]; [ud setDouble:0 forKey:@"chat_last_seen"];
     dm_chat_show(playing);
@@ -82,7 +88,7 @@ static void testChat(int playing) {
         expect(had >= 6, [NSString stringWithFormat:@"the chat shows its messages (%ld)", (long)had]);
         if (playing) {   // the box goes where it is dragged, and stays on the screen
             NSLayoutConstraint *x = [page valueForKey:@"_x"]; UIView *card = [page valueForKey:@"_card"]; CGFloat was = card.frame.origin.x;
-            UIPanGestureRecognizer *pan = [UIPanGestureRecognizer new]; [page.view addGestureRecognizer:pan]; [pan setTranslation:CGPointMake(-120, 400) inView:page.view];
+            Drag *pan = [Drag new];
             [page performSelector:NSSelectorFromString(@"boxDragged:") withObject:pan]; [page.view layoutIfNeeded];
             expect(x.constant > 0 && fabs(was - 120 - card.frame.origin.x) < 1 && CGRectGetMaxY(card.frame) <= page.view.bounds.size.height, @"the chat box moves with the finger and stays on the screen");
         }
