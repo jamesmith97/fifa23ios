@@ -6,14 +6,14 @@
 #include <stdlib.h>
 #include <string.h>
 enum { PIC_BRIGHT, PIC_CONTRAST, PIC_COLOUR, PIC_WARM, PIC_SHARP, PIC_N };
-enum { PIC_FIT, PIC_FILL, PIC_STRETCH, PIC_WIDE, PIC_FITS };   // wide: over the whole screen as stretch, and the game draws for that shape (fifa23/wide)
+enum { PIC_FIT, PIC_WIDE, PIC_FITS };   // fit: 16:9 with bars; wide: over the whole screen, and the game draws for that shape (fifa23/wide)
 static const char *const pic_env[PIC_N] = {"DM_PIC_BRIGHT", "DM_PIC_CONTRAST", "DM_PIC_COLOUR", "DM_PIC_WARM", "DM_PIC_SHARP"};
 static const float pic_low[PIC_N] = {0.5f, 0.5f, 0, -1, 0}, pic_high[PIC_N] = {1.5f, 1.5f, 2, 1, 1}, pic_plain[PIC_N] = {1, 1, 1, 0, 0};
 // The looks: brightness, contrast, colour, warmth. Sharpness is the player's own in each. The last, custom, has no values here
 enum { PIC_LOOKS = 3 };
 static const char *const pic_look[PIC_LOOKS + 1] = {"natural", "vivid", "extra", "custom"};
 static const float pic_looks[PIC_LOOKS][4] = {{1, 1, 1, 0}, {1.03f, 1.12f, 1.2f, 0}, {1.06f, 1.25f, 1.4f, 0}};
-static const char *const pic_fits[PIC_FITS] = {"fit", "fill", "stretch", "wide"};
+static const char *const pic_fits[PIC_FITS] = {"fit", "wide"};
 #ifdef PIC_STATE
 _Atomic float g_pic[PIC_N] = {1, 1, 1, 0, 0}; _Atomic int g_pic_fit, g_pic_off, g_pic_play; _Atomic float g_pic_shape = 16.0f / 9; int g_pic_look; float g_pic_own[4] = {1, 1, 1, 0};
 #else
@@ -24,7 +24,7 @@ static inline int pic_index(const char *v, const char *const *names, int n) { fo
 static inline void pic_set(int i, float v) { g_pic[i] = isfinite(v) ? fminf(fmaxf(v, pic_low[i]), pic_high[i]) : pic_plain[i]; }
 // One setting by its variable, as the settings page writes it; 1: it was one of these, and holds from the next frame. The main thread only
 static inline int pic_setting(const char *env, const char *v) {
-    if (!strcmp(env, "DM_PICTURE_FIT")) { g_pic_fit = pic_index(v, pic_fits, PIC_FITS); return 1; }
+    if (!strcmp(env, "DM_PICTURE_FIT")) { g_pic_fit = v && (!strcmp(v, "fill") || !strcmp(v, "stretch")) ? PIC_WIDE : pic_index(v, pic_fits, PIC_FITS); return 1; }   // fill, stretch: the two other ways to cover the screen up to build 50
     if (!strcmp(env, "DM_PIC_LOOK")) g_pic_look = pic_index(v, pic_look, PIC_LOOKS + 1);
     else {
         int i = pic_index(env, pic_env, PIC_N); if (strcmp(env, pic_env[i])) return 0;
@@ -42,15 +42,15 @@ static inline void pic_load(void) {   // from the environment, when the game sta
 // Where the picture lies on a screen of w x h: x, y, width, height
 static inline void pic_rect(double w, double h, double r[4]) {
     int fit = g_pic_fit; double pw = w, ph = h;
-    if (fit < PIC_STRETCH) { if ((w / h > 16.0 / 9.0) == (fit == PIC_FIT)) pw = h * 16.0 / 9.0; else ph = w * 9.0 / 16.0; }
+    if (fit == PIC_FIT) { if (w / h > 16.0 / 9.0) pw = h * 16.0 / 9.0; else ph = w * 9.0 / 16.0; }
     r[0] = floor((w - pw) / 2); r[1] = floor((h - ph) / 2); r[2] = pw; r[3] = ph;
 }
-// Whether the game's picture covers that place whatever its shape (the present pass), or stands in it with bars. "wide" covers it in play only: menus have a 16:9 backdrop, and stand as with "fit"
-static inline int pic_over(void) { int fit = g_pic_fit; return fit == PIC_STRETCH || (fit == PIC_WIDE && g_pic_play); }
+// Whether the game's picture covers that place whatever its shape (the present pass), or stands in it with bars
+static inline int pic_over(void) { return g_pic_fit == PIC_WIDE; }
 // The screen the picture is on (front_ios.m, pes_tv.h), and how much more than 16:9 the game has to show on it: times the width, times the height
 static inline void pic_screen(double w, double h) { if (w > 0 && h > 0) g_pic_shape = (float)(w / h); }
 static inline void pic_wide(float *x, float *y) {
-    float k = g_pic_fit == PIC_WIDE && g_pic_play ? g_pic_shape * 9 / 16 : 1; *x = k > 1 ? k : 1; *y = k < 1 ? 1 / k : 1;
+    float k = g_pic_fit == PIC_WIDE ? g_pic_shape * 9 / 16 : 1; *x = k > 1 ? k : 1; *y = k < 1 ? 1 / k : 1;
 }
 // What the shader is given after the crop's eight numbers; w and h are the source texture's
 static inline void pic_uniforms(float u[8], double w, double h) {

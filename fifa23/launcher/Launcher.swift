@@ -227,7 +227,7 @@ private let settingNames: [String: String] = [
 private let optionNames: [String: String] = [
     "Mirror": "สะท้อนจอ", "Smooth": "ลื่น", "Low lag": "หน่วงต่ำ",
     "Game default": "ตามเกม", "30 fps": "30", "60 fps": "60", "Docked": "ต่อทีวี", "Handheld": "พกพา",
-    "Standard": "ปกติ", "Fit": "เห็นครบ", "Fill": "ซูมตัดขอบ", "Stretch": "ยืดเต็มจอ", "Screen shape": "พอดีจอจริง",
+    "Standard": "ปกติ", "Fit": "พอดีจอ", "Full screen": "เต็มจอ",
     "Natural": "ธรรมชาติ", "Vivid": "สดใส", "Extra vivid": "สดจัด", "Custom": "กำหนดเอง",
     "Off": "ปิด", "Few": "น้อย", "Half": "ครึ่งนึง", "Full": "เต็ม",
 ]

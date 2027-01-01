@@ -70,9 +70,12 @@ git apply "$here/submit/submit.patch"
 # Fewer spectators, in place of the made frames (off since build 41: ToTo prefers the game's own 30 in those scenes)
 cp "$here/crowd/crowd.h" dm/gfx/nvn/
 git apply "$here/crowd/crowd.patch"
-# The picture in the shape of the screen, without bars and not stretched
+# The picture over the whole screen, with the match in its own shape
 cp "$here/wide/wide.h" dm/gfx/nvn/
 git apply "$here/wide/wide.patch"
+# Who had one of the older ways to cover the screen (crop, stretch) keeps a covered screen
+sed -i.bak 's/^            let saved = defaults.string(forKey: "launcher." + s.env)$/&.map { s.env == "DM_PICTURE_FIT" \&\& ["fill", "stretch"].contains($0) ? "wide" : $0 }/' dm/apple/LauncherSettings.swift
+grep -q '"stretch"' dm/apple/LauncherSettings.swift
 # Names in a career's save, cut in the middle of a Thai letter
 cp "$here/names/names.h" dm/gfx/nvn/
 git apply "$here/names/names.patch"

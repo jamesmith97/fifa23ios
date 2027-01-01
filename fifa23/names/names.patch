@@ -15,7 +15,7 @@
         OBS_F23_CAMERA = 23, OBS_F23_WINDOW = 24, OBS_F23_MENUS = 25, OBS_F23_MENUS_SET = 26, OBS_F23_PLAY = 28,   // FIFA 23 1.0.3: the picture in the screen's own shape (wide.h)
 -       OBS_MAX = 27 };
 +       OBS_F23_NAMES = 27,                                     // and a career's names, just read from its save (names.h)
-+       OBS_MAX = 36 };
++       OBS_MAX = 39 };
  void gate_obs_set(int id, void (*fn)(const uint64_t *regs));
  int gate_obs_present(int id);
  uint64_t now_ns(void);

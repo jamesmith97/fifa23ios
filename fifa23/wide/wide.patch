@@ -7,7 +7,7 @@ index 5c50658..853cdd7 100644
  DM_LANG	choice	languages	build:DM_LANG	languages>1	Game	Game language		level=basic
  DM_FULLSCREEN	choice	0=Window,1=Fullscreen	0	platform:mac	Game	Display mode		level=basic
 -DM_PICTURE_FIT	choice	fit=Fit,fill=Fill,stretch=Stretch	fit	platform:ios	Game	Picture	Fill crops the game's 16:9 picture to cover the screen.
-+DM_PICTURE_FIT	choice	fit=Fit,wide=Screen shape,fill=Fill,stretch=Stretch	fit	platform:ios	Game	Picture	Fill crops the game's 16:9 picture to cover the screen.
++DM_PICTURE_FIT	choice	fit=Fit,wide=Full screen	fit	platform:ios	Game	Picture	Fit keeps bars beside the game's 16:9 picture.
  DM_TV	choice	0=Mirror,1=Smooth,2=Low lag	2	platform:ios	Game	Picture on a TV	Full screen on the TV by cable or AirPlay; the phone keeps the buttons.
  DM_CROWD	choice	0=Off,1=Few,2=Half,3=Full	3	platform:ios	Performance	Spectators	Fewer people in the stands: less work for the phone.
  DM_HEAT	toggle	-	1	platform:ios	Performance	Lower load when hot	720p and no made frames until the phone cools down.
