@@ -18,7 +18,7 @@ CUTS = {'4b713267a882da35b4789a5e45823ac4': [(off,) + _near for off in (        
 ]}
 # Where the app's picture setting "wide" changes what the camera sees and how wide the menus are drawn (fifa23/wide/wide.h); numbers as in dm/host/dm.h
 OBS = {'4b713267a882da35b4789a5e45823ac4': [
-    (0x984dcc, 23, '52800021', 'the camera of the picture, in GameSceneManager::SetCamera'),
+    (0x984dc8, 23, 'aa0003f4', 'the camera of the picture, just fetched, in GameSceneManager::SetCamera'),
     (0x984e10, 24, '4ea91d20', 'what a camera sees, before SetViewWindow'),
     (0xc4b424, 25, 'd10243a1', "the menus' projection, before it is set"),
     (0xc4b46c, 26, 'bc5e83a1', "the menus' projection, after it is set"),

@@ -15,7 +15,7 @@ int main(void) {
         double w = screens[i].w, h = screens[i].h, r[4], fit[4]; pic_screen(w, h);
         pic_setting("DM_PICTURE_FIT", "fit"); pic_rect(w, h, fit); pic_setting("DM_PICTURE_FIT", fits[f]); pic_rect(w, h, r);
         struct { uint64_t x[32]; float q[32][4]; } g = {0}; float frame[0x140 / 4] = {0}, *m = frame + 0x100 / 4 - 0x90 / 4;
-        g.x[20] = 7; g.q[9][0] = 0.8f; g.q[8][0] = 0.45f;
+        g.x[0] = g.x[20] = 7; g.q[9][0] = 0.8f; g.q[8][0] = 0.45f;
         if (f == 3) { gate[1](g.x); assert(g.q[9][0] == 0.8f); }   // a stadium screen's camera: as it was
         gate[0](g.x); gate[1](g.x);
         double ball_w = r[2] / g.q[9][0], ball_h = r[3] / g.q[8][0];   // points on the screen for one unit of the game
