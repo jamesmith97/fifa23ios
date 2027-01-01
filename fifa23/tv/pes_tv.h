@@ -15,7 +15,7 @@ static BOOL tv_on(void) { return g_tv_window != nil; }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     UIView *game = g_root.game; CGRect b = self.view.bounds; if (game.superview != self.view || b.size.height <= 0) return;
-    double r[4]; pic_rect(b.size.width, b.size.height, r);
+    double r[4]; pic_rect(b.size.width, b.size.height, r); pic_screen(b.size.width, b.size.height);
     CGFloat s = self.view.window.windowScene.screen.scale; if (s <= 0) s = 1;
     game.layer.contentsScale = MIN(s, 1080 / r[3]);   // the game draws 1080 lines at most: a 4K layer would cost the GPU four times the pixels for the same picture
     game.frame = CGRectMake(r[0], r[1], r[2], r[3]); [game setNeedsLayout];

@@ -1,6 +1,7 @@
-# In handheld mode the game draws its menus and overlays 5% larger than docked (its interface camera stands 100 units nearer: setting IonCameraZPosition + 100) and moves the match camera nearer.
+# The changes to FIFA 23's own program, by the build of its main module. Applied by dm/tools/patch_nso.py
+# CUTS. In handheld mode the game draws its menus and overlays 5% larger than docked (its interface camera stands 100 units nearer: setting IonCameraZPosition + 100) and moves the match camera nearer.
 # The app lowers the load of a hot phone by going from docked to handheld while the game runs, and the whole picture jumped. With these the sizes are the docked ones in both modes; the
-# resolution, and the radar that is laid out in real pixels, still follow the mode. Applied by dm/tools/patch_nso.py
+# resolution, and the radar that is laid out in real pixels, still follow the mode
 _near = ('0859a852', '08008052', 'interface camera: no step nearer in handheld mode')   # mov w8, #0x42c80000 (100.0f) -> mov w8, #0
 _docked = ('20008052', 'match camera: the docked one in handheld mode')                 # bl isDocked -> mov w0, #1
 CUTS = {'4b713267a882da35b4789a5e45823ac4': [(off,) + _near for off in (                # FIFA 23 1.0.3, main
@@ -14,4 +15,11 @@ CUTS = {'4b713267a882da35b4789a5e45823ac4': [(off,) + _near for off in (        
     (0xfe9dc0, '28008052', '08008052', 'match camera: undocking leaves it docked'),   # mov w8, #1 -> #0, the camera's handheld flag
     (0xfde8bc, '28008052', '08008052', 'match camera: undocking leaves it docked'),
     (0xfe9e48, '21008052', '01008052', 'match camera: undocking leaves it docked'),   # mov w1, #1 -> #0, the camera's settings of handheld mode
+]}
+# Where the app's picture setting "wide" changes what the camera sees and how wide the menus are drawn (fifa23/wide/wide.h); numbers as in dm/host/dm.h
+OBS = {'4b713267a882da35b4789a5e45823ac4': [
+    (0x984dcc, 23, '52800021', 'the camera of the picture, in GameSceneManager::SetCamera'),
+    (0x984e10, 24, '4ea91d20', 'what a camera sees, before SetViewWindow'),
+    (0xc4b424, 25, 'd10243a1', "the menus' projection, before it is set"),
+    (0xc4b46c, 26, 'bc5e83a1', "the menus' projection, after it is set"),
 ]}

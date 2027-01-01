@@ -1,0 +1,52 @@
+diff --git a/dm/games/settings.tsv b/dm/games/settings.tsv
+index 5c50658..853cdd7 100644
+--- a/dm/games/settings.tsv
++++ b/dm/games/settings.tsv
+@@ -16,7 +16,7 @@ DM_OPMODE	choice	1=Docked,0=Handheld	DM_GAME_OPMODE	always	Game	Console mode		le
+ DM_PRESENT_UPSCALE	choice	off=Standard,metalfx=MetalFX	off	always	Game	Upscaling	Uses more GPU time and can increase heat.
+ DM_LANG	choice	languages	build:DM_LANG	languages>1	Game	Game language		level=basic
+ DM_FULLSCREEN	choice	0=Window,1=Fullscreen	0	platform:mac	Game	Display mode		level=basic
+-DM_PICTURE_FIT	choice	fit=Fit,fill=Fill,stretch=Stretch	fit	platform:ios	Game	Picture	Fill crops the game's 16:9 picture to cover the screen.
++DM_PICTURE_FIT	choice	fit=Fit,wide=Screen shape,fill=Fill,stretch=Stretch	fit	platform:ios	Game	Picture	Fill crops the game's 16:9 picture to cover the screen.
+ DM_TV	choice	0=Mirror,1=Smooth,2=Low lag	2	platform:ios	Game	Picture on a TV	Full screen on the TV by cable or AirPlay; the phone keeps the buttons.
+ DM_CROWD	choice	0=Off,1=Few,2=Half,3=Full	3	platform:ios	Performance	Spectators	Fewer people in the stands: less work for the phone.
+ DM_HEAT	toggle	-	1	platform:ios	Performance	Lower load when hot	720p and no made frames until the phone cools down.
+diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
+index 3ca5872..bad373d 100644
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -7109,6 +7109,7 @@ static void ptrfix_bind(id<MTL4RenderCommandEncoder> en, NvShader *vs, int insta
+ }
+ 
+ #include "crowd.h"
++#include "wide.h"
+ static _Atomic int g_crowd = -1;   // DM_CROWD
+ void mtl_set_crowd(int level) { atomic_store(&g_crowd, level); }
+ // The crowd setting on one draw: 0 = drop it, else dw / di point at the draw that is left. The first draws of each kind go to the log, as they are and as they are left
+diff --git a/dm/host/dm.h b/dm/host/dm.h
+index 6a246f3..bfde51a 100644
+--- a/dm/host/dm.h
++++ b/dm/host/dm.h
+@@ -76,7 +76,8 @@ uint64_t gate_dispatch(uint64_t ret_addr, uint64_t *regs);
+ enum { OBS_MOVIE_RING_LINK = 19, OBS_MOVIE_RING_UNLINK = 20,   // Metroid Dread 2.1.0's movie request ring (hle_movie.c)
+        OBS_UE_MALLOC = 21,                                       // DRAGON QUEST VII Reimagined 1.2.0: Unreal's allocator object just made (hle_uemalloc.c)
+        OBS_DD_POINTER = 22,                                    // Darkest Dungeon 1.3.0: after input polling, before UI update
+-       OBS_MAX = 23 };
++       OBS_F23_CAMERA = 23, OBS_F23_WINDOW = 24, OBS_F23_MENUS = 25, OBS_F23_MENUS_SET = 26,   // FIFA 23 1.0.3: the picture in the screen's own shape (wide.h)
++       OBS_MAX = 27 };
+ void gate_obs_set(int id, void (*fn)(const uint64_t *regs));
+ int gate_obs_present(int id);
+ uint64_t now_ns(void);
+diff --git a/dm/ios/Sources/front_ios.m b/dm/ios/Sources/front_ios.m
+index a605be8..24f2ccc 100644
+--- a/dm/ios/Sources/front_ios.m
++++ b/dm/ios/Sources/front_ios.m
+@@ -106,7 +106,7 @@ static void launcher_done(void) { [g_root startGame]; }
+     [super viewDidLayoutSubviews];
+     CGRect b = self.view.bounds; if (!self.game) return;
+     double r[4]; pic_rect(b.size.width, b.size.height, r);   // 16:9 inside the whole screen, or over all of it (DM_PICTURE_FIT)
+-    if (self.game.superview == self.view) self.game.frame = CGRectMake(r[0], r[1], r[2], r[3]);   // not while it is on a TV
++    if (self.game.superview == self.view) { self.game.frame = CGRectMake(r[0], r[1], r[2], r[3]); pic_screen(b.size.width, b.size.height); }   // not while it is on a TV
+     if (self.hud) self.hud.frame = pes_hud_frame(b, self.view.safeAreaInsets);
+ }
+ - (void)viewDidAppear:(BOOL)a {

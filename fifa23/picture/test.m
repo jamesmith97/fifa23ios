@@ -19,6 +19,7 @@ static void values(void) {
     env("DM_PICTURE_FIT", "fill"); pic_load(); pic_rect(932, 430, r); assert(r[2] == 932 && near_(r[3], 524.25) && r[1] == -48);
     pic_rect(1180, 820, r); assert(r[3] == 820 && r[2] > 1400 && r[0] < 0);
     env("DM_PICTURE_FIT", "stretch"); pic_load(); pic_rect(932, 430, r); assert(r[0] == 0 && r[1] == 0 && r[2] == 932 && r[3] == 430);
+    env("DM_PICTURE_FIT", "wide"); pic_load(); pic_rect(1180, 820, r); assert(r[0] == 0 && r[1] == 0 && r[2] == 1180 && r[3] == 820);
     for (int i = 0; i < PIC_LOOKS; i++) { float b[3] = {0, 0, 0}, w[3] = {1, 1, 1}, g[8]; memcpy(g, pic_looks[i], 16); pic_colour(g, b); pic_colour(g, w); assert(b[0] == 0 && near_(w[1], 1)); }   // black and white stay
     puts("picture settings: values and places ok");
 }
