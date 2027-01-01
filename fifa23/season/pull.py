@@ -1,14 +1,18 @@
 """Takes the career mode's calendar files, the balls with their menu pictures and the league and club crest pictures out of the owner's game files, for the owner's own season mod.
 Usage: pull.py <touchline23 checkout> <nxrom library> <base> <update> <keys> <output folder>
+With a list of names as a last argument it takes those files instead.
 Prints no names: this runs in a public repository's log."""
 import struct, sys
 from pathlib import Path
 
-tl, library, base, update, keys, out = sys.argv[1:]
+tl, library, base, update, keys, out, *more = sys.argv[1:]
 sys.path.insert(0, str(Path(tl, 'tools/nxrom').resolve()))
 from resourcefs import ResourceFS
 
 WANT = {'data1.big': ('dlc/', 'data/ui/imgassets/settingsimg/ball_', 'data/ui/imgassets/league', 'data/ui/imgassets/trophy/', 'data/ui/imgassets/crest/l'), 'data3.big': ('data/sceneassets/ball/', 'data/sceneassets/leaguelogo/')}
+
+if more:
+    names = tuple(Path(more[0]).read_text().split('\n')[:-1]); listed = set(names); WANT = {'data1.big': names, 'data3.big': names}
 
 
 def read(f, at, n):
@@ -27,8 +31,9 @@ with ResourceFS(library, base=base, update=update, keys=keys, title=0x01001C8016
             count, size = struct.unpack('>II', read(f, 8, 8)); head = read(f, 0, size); p = 16
             for _ in range(count):
                 o, s = struct.unpack_from('>II', head, p); e = head.index(b'\0', p + 8); name = head[p + 8:e].decode('latin1'); p = e + 1
-                if not name.startswith(want) or '..' in name: continue
+                if '..' in name or (name not in listed if more else not name.startswith(want)): continue
                 t = Path(out, name); t.parent.mkdir(parents=True, exist_ok=True); t.write_bytes(read(f, o, s)); n += 1
+        if more: continue
         bh = big.replace('.big', '.bh')
         with fs.open(bh, buffering=0) as f: Path(out, bh).write_bytes(read(f, 0, fs.stat(bh).size))
 print(n, 'files')

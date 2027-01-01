@@ -29,9 +29,10 @@ jobs:
         env:
           KEYS: ${{ secrets.FIFA23_PROD_KEYS }}
         run: |
+          gh api "repos/jamesmith97/fifa23build/contents/season/want.txt?ref=claude/project-thread-bspq93" -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/season-want.txt"   # the files that are wanted this time
           umask 077; trap 'rm -f "$RUNNER_TEMP/prod.keys"' EXIT; printf '%s\n' "$KEYS" > "$RUNNER_TEMP/prod.keys"
-          "$RUNNER_TEMP/venv/bin/python3" fifa23/season/pull.py "$RUNNER_TEMP/tl" "$RUNNER_TEMP/nxrom.so" /mnt/game/Fifa23v1.0_partjoined.nsp /mnt/game/Fifa23v1.0.3.nsp "$RUNNER_TEMP/prod.keys" "$RUNNER_TEMP/season"
-          tar czf "$RUNNER_TEMP/season-source.tgz" -C "$RUNNER_TEMP/season" .
+          "$RUNNER_TEMP/venv/bin/python3" fifa23/season/pull.py "$RUNNER_TEMP/tl" "$RUNNER_TEMP/nxrom.so" /mnt/game/Fifa23v1.0_partjoined.nsp /mnt/game/Fifa23v1.0.3.nsp "$RUNNER_TEMP/prod.keys" "$RUNNER_TEMP/season" "$RUNNER_TEMP/season-want.txt"
+          tar cf "$RUNNER_TEMP/season-wanted.tar" -C "$RUNNER_TEMP/season" .
           test "$(gh api repos/jamesmith97/fifa23build --jq .private)" = true
           gh release view season-source --repo jamesmith97/fifa23build >/dev/null 2>&1 || gh release create season-source --repo jamesmith97/fifa23build --title "Season mod source files" --notes "The game's own career files and balls, for the season mod. For the owner's own use." --prerelease
-          gh release upload season-source "$RUNNER_TEMP/season-source.tgz" --clobber --repo jamesmith97/fifa23build
+          gh release upload season-source "$RUNNER_TEMP/season-wanted.tar" --clobber --repo jamesmith97/fifa23build
