@@ -101,6 +101,8 @@ jobs:
         run: clang -Wall -Wextra -Werror fifa23/heat/test.c -o "$RUNNER_TEMP/heat_test" && "$RUNNER_TEMP/heat_test"
       - name: Written pages test
         run: clang -Wall -Wextra -Werror fifa23/submit/test.c -o "$RUNNER_TEMP/submit_test" && "$RUNNER_TEMP/submit_test"
+      - name: Spectators setting
+        run: clang -Wall -Wextra -Werror fifa23/crowd/test.c -o "$RUNNER_TEMP/crowd_test" && "$RUNNER_TEMP/crowd_test" "$RUNNER_TEMP/tl/dm/games/01001C8016B4E000/shader_map.tsv"
       - name: Picture settings, on the CPU and the GPU
         if: always()
         run: clang -Wall -Wextra -Werror -fobjc-arc fifa23/picture/test.m -framework Foundation -framework Metal -framework CoreGraphics -o "$RUNNER_TEMP/pic_test" && "$RUNNER_TEMP/pic_test"

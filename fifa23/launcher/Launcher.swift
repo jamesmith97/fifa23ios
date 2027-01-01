@@ -211,14 +211,15 @@ private let settingNames: [String: String] = [
     "DM_PAD_LABELS": "คำแปลไทยบนปุ่ม",
     "DM_PIC_LOOK": "โทนภาพ", "DM_PIC_BRIGHT": "ความสว่าง", "DM_PIC_CONTRAST": "คอนทราสต์", "DM_PIC_COLOUR": "ความสดของสี",
     "DM_PIC_WARM": "โทนเย็น/อุ่น", "DM_PIC_SHARP": "ความคม", "DM_ANISO": "ความชัดพื้นสนามไกล ๆ", "DM_GEAR": "ปุ่มฟันเฟืองขณะเล่น",
-    "DM_TV": "เมื่อต่อทีวี", "DM_FRAMEGEN": "เสริมเฟรมในรีเพลย์/คัตซีนให้ลื่น",
-    "DM_HEAT": "ลดภาระเองเมื่อเครื่องร้อน",
+    "DM_TV": "เมื่อต่อทีวี",
+    "DM_HEAT": "ลดภาระเองเมื่อเครื่องร้อน", "DM_CROWD": "จำนวนคนดูในสนาม",
 ]
 private let optionNames: [String: String] = [
     "Mirror": "สะท้อนจอ", "Smooth": "ลื่น", "Low lag": "หน่วงต่ำ",
     "Game default": "ตามเกม", "30 fps": "30", "60 fps": "60", "Docked": "ต่อทีวี", "Handheld": "พกพา",
     "Standard": "ปกติ", "Fit": "เห็นครบ", "Fill": "ซูมตัดขอบ", "Stretch": "ยืดเต็มจอ",
     "Natural": "ธรรมชาติ", "Vivid": "สดใส", "Extra vivid": "สดจัด", "Custom": "กำหนดเอง",
+    "All": "เต็ม", "Half": "ครึ่งเดียว", "None": "ไม่มี",
 ]
 /// Read once, when the game starts. The rest change in the running game (front_ios.m dm_setting_live).
 private let restartSettings: Set<String> = ["DM_FPS_TARGET", "DM_RENDER_SCALE", "DM_OPMODE", "DM_LANG", "DM_ANISO", "DM_FPS_HOLD", "DM_METAL_HUD", "DM_PAD_LABELS"]
@@ -235,7 +236,7 @@ private extension LauncherModel {
     var groups: [SettingGroup] {
         var out = ["Picture", "Game", "Controls", "Performance"].map { SettingGroup(id: $0, rows: []) }
         for s in settings where shown(s) {
-            let picture = s.env.hasPrefix("DM_PIC") || ["DM_PRESENT_UPSCALE", "DM_ANISO", "DM_FRAMEGEN", "DM_TV"].contains(s.env)
+            let picture = s.env.hasPrefix("DM_PIC") || ["DM_PRESENT_UPSCALE", "DM_ANISO", "DM_TV"].contains(s.env)
             out[picture ? 0 : out.firstIndex { $0.id == (s.section ?? "Controls") } ?? 1].rows.append(s)
         }
         return out.filter { !$0.rows.isEmpty }

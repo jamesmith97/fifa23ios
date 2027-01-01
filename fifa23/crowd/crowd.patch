@@ -1,0 +1,90 @@
+diff --git a/dm/games/settings.tsv b/dm/games/settings.tsv
+index 4369640..8a4676c 100644
+--- a/dm/games/settings.tsv
++++ b/dm/games/settings.tsv
+@@ -18,7 +18,7 @@ DM_LANG	choice	languages	build:DM_LANG	languages>1	Game	Game language		level=bas
+ DM_FULLSCREEN	choice	0=Window,1=Fullscreen	0	platform:mac	Game	Display mode		level=basic
+ DM_PICTURE_FIT	choice	fit=Fit,fill=Fill,stretch=Stretch	fit	platform:ios	Game	Picture	Fill crops the game's 16:9 picture to cover the screen.
+ DM_TV	choice	0=Mirror,1=Smooth,2=Low lag	2	platform:ios	Game	Picture on a TV	Full screen on the TV by cable or AirPlay; the phone keeps the buttons.
+-DM_FRAMEGEN	toggle	-	1	platform:ios	Game	Smoother 30 fps scenes	Shows a made picture between two frames where the game holds 30.
++DM_CROWD	choice	2=All,1=Half,0=None	2	platform:ios	Performance	Spectators	Fewer people in the stands: less work for the phone.
+ DM_HEAT	toggle	-	1	platform:ios	Performance	Lower load when hot	720p and no made frames until the phone cools down.
+ DM_PIC_LOOK	choice	natural=Natural,vivid=Vivid,extra=Extra vivid,custom=Custom	natural	platform:ios	Game	Colours
+ DM_PIC_BRIGHT	range	0.5:1.5:0.05	1.0	platform:ios	Game	Brightness		needs=DM_PIC_LOOK=custom
+diff --git a/dm/gfx/nvn/framegen.h b/dm/gfx/nvn/framegen.h
+index 0c04c27..8958e75 100644
+--- a/dm/gfx/nvn/framegen.h
++++ b/dm/gfx/nvn/framegen.h
+@@ -12,7 +12,7 @@ static _Atomic int g_mf_on = -1, g_mf_room, g_mf_busy[FG_SLOTS]; static _Atomic
+ void mtl_set_framegen(int on) { g_mf_on = on; }                 // the player's switch; holds from the next frame
+ void mtl_framegen_room(int room) { g_mf_room = room; }          // hle_nvn.c, once a frame: whether this scene is one to fill in and the GPU has time for it
+ static _Atomic int g_mf_hot; void mtl_set_heat(int low) { g_mf_hot = low; }   // the phone is hot: none are made (front_ios.m heat_tick)
+-static int fg_on(void) { if (g_mf_on < 0) { const char *e = getenv("DM_FRAMEGEN"); g_mf_on = !e || atoi(e); } return g_mf_on && !g_mf_hot; }
++static int fg_on(void) { if (g_mf_on < 0) { const char *e = getenv("DM_FRAMEGEN_TEST"); g_mf_on = e && atoi(e); } return g_mf_on && !g_mf_hot; }
+ static void fg_compile(void) {   // off the display link's thread: takes tens of milliseconds
+     g_mf.ready = 1;
+     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
+index 1067947..cd29d4a 100644
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -7108,6 +7108,26 @@ static void ptrfix_bind(id<MTL4RenderCommandEncoder> en, NvShader *vs, int insta
+              vs->key, vs->pf_reads, (unsigned long long)base, reg, (unsigned long long)limit, slot, vs->vfn_state == 1);
+ }
+ 
++#include "crowd.h"
++static _Atomic int g_crowd = -1;   // DM_CROWD
++void mtl_set_crowd(int level) { atomic_store(&g_crowd, level); }
++// The crowd setting on one draw: 0 = drop it, else dw / di point at the draw that is left. The first draws of each kind go to the log, as they are and as they are left
++// Called once for each draw the game recorded (the replay loop), not where a draw is taken again
++static int crowd_draw(const p_draw **dw, const p_draw_idx **di, p_draw *td, p_draw_idx *ti) {
++    __unsafe_unretained NvProg *pr = S.prog ? prog_get(S.prog) : nil; if (!pr || !pr->sh[0]) return 1;
++    const char *key = pr->sh[0]->key; int kind = crowd_kind(key); if (!kind) return 1;
++    int lv = atomic_load_explicit(&g_crowd, memory_order_relaxed);
++    if (lv < 0) { const char *e = getenv("DM_CROWD"); lv = e && *e ? atoi(e) : 2; int un = -1; atomic_compare_exchange_strong(&g_crowd, &un, lv); }
++    int32_t n = *dw ? (*dw)->count : (*di)->count, k = *dw ? (*dw)->instances : (*di)->instances, n0 = n, k0 = k;
++    int ind = *dw ? (*dw)->ind || (*dw)->mdi_cnt : (*di)->ind || (*di)->mdi_cnt, left = crowd_cut(lv, kind, ind, &n, &k);
++    { static struct { char key[17]; int n; } seen[16]; static int ns; int i = 0; while (i < ns && strncmp(seen[i].key, key, 16)) i++;
++      if (i == ns && ns < 16) { memcpy(seen[ns].key, key, 16); ns++; }
++      if (i < 16 && seen[i].n < 4) { seen[i].n++; MLOG("crowd draw %.16s: primitive %d, %s%d%s x %d instances; setting %d: %s %d x %d", key, *dw ? (*dw)->prim : (*di)->prim, *dw ? "vertices " : "indices ", n0, ind ? " (indirect)" : "", k0, lv, left ? "left" : "dropped", n, k); } }
++    if (!left) return 0;
++    if (n == n0 && k == k0) return 1;
++    if (*dw) { *td = **dw; td->count = n; td->instances = k; *dw = td; } else { *ti = **di; ti->count = n; ti->instances = k; *di = ti; }
++    return 1;
++}
+ static void draw(const p_draw *dw, const p_draw_idx *di) {
+     g_draw_binst = (uint32_t)(dw ? dw->base_instance : di ? di->base_instance : 0);   // c0 + 0x644 of the stages that read the driver segment (encode_args)
+     if (!g_geo_program && S.prog) {
+@@ -8107,8 +8127,8 @@ void mtl_exec(const uint8_t *p) {
+                 PD("c %llu depth-stencil clear recorded ser=%llu depth=%g depth_mask=%d stencil=%d stencil_mask=%#x", g_stat_pass, R.rt.depth ? (unsigned long long)R.rt.depth->serial : 0ull, c->depth, c->depth_mask, c->stencil, c->stencil_mask);
+                 break;
+             }
+-            case OP_DRAW: { if (g_rc_skip) break; p_draw t; g_exec_cur = p; g_exec_next = p + h.size; draw(draw_rec(a, h.size, &t), NULL); g_exec_next = NULL; break; }   // Lookahead start point
+-            case OP_DRAW_IDX: { if (g_rc_skip) break; p_draw_idx t; g_exec_cur = p; g_exec_next = p + h.size; draw(NULL, draw_idx_rec(a, h.size, &t)); g_exec_next = NULL; break; }
++            case OP_DRAW: { if (g_rc_skip) break; p_draw t; g_exec_cur = p; g_exec_next = p + h.size; const p_draw *dw = draw_rec(a, h.size, &t); const p_draw_idx *di = NULL; p_draw cut; if (crowd_draw(&dw, &di, &cut, NULL)) draw(dw, NULL); g_exec_next = NULL; break; }   // Lookahead start point
++            case OP_DRAW_IDX: { if (g_rc_skip) break; p_draw_idx t; g_exec_cur = p; g_exec_next = p + h.size; const p_draw *dw = NULL; const p_draw_idx *di = draw_idx_rec(a, h.size, &t); p_draw_idx cut; if (crowd_draw(&dw, &di, NULL, &cut)) draw(NULL, di); g_exec_next = NULL; break; }
+             // Do not mark dirty if the state did not change (the game often re-sends the same program / state block / vertex format before each draw; the dirty flag only decides whether to re-fetch the pipeline / depth-stencil object, and equal values mean the same object)
+             case OP_SCISSOR: case OP_BIND_PROGRAM: case OP_BIND_STATE: case OP_BIND_VATTR: case OP_BIND_VSTREAM: case OP_BIND_VBUF:
+             case OP_BIND_UBO: case OP_BIND_SSBO: case OP_BIND_TEX: case OP_BIND_TEX1: case OP_BIND_SAMP: case OP_BIND_IMG: case OP_STENCIL:
+diff --git a/dm/ios/Sources/front_ios.m b/dm/ios/Sources/front_ios.m
+index 3298d19..a605be8 100644
+--- a/dm/ios/Sources/front_ios.m
++++ b/dm/ios/Sources/front_ios.m
+@@ -20,7 +20,7 @@ int front_ios_boot_ok(void);
+ UIView *dm_game_settings(void *view_controller);
+ int dm_gamepad_setting(const char *env, int on);
+ void mtl_set_upscale(int on);
+-void mtl_set_framegen(int on);
++void mtl_set_crowd(int level);
+ void mtl_set_heat(int low);
+ void nvn_set_heat(int low);
+ bool dm_show_launcher(void *view_controller, void (*done)(void));   // Launcher.swift: false = no launcher (no dm/launcher.json, or DM_LAUNCHER=0)
+@@ -172,7 +172,7 @@ void dm_setting_live(const char *env, const char *value) {
+         g_root.hud.hidden = !on;
+     }
+     else if (!strcmp(env, "DM_PRESENT_UPSCALE")) mtl_set_upscale(!strcmp(value, "metalfx"));
+-    else if (!strcmp(env, "DM_FRAMEGEN")) mtl_set_framegen(on);
++    else if (!strcmp(env, "DM_CROWD")) mtl_set_crowd(on);
+     else if (!strcmp(env, "DM_HEAT")) { g_heat_on = on; heat_tick(); }
+     else if (!strcmp(env, "DM_RUMBLE")) dm_haptics_enable(on);
+     else if (!strcmp(env, "DM_RUMBLE_GAIN")) dm_haptics_apple_gain(strtof(value, NULL));

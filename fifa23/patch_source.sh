@@ -63,6 +63,9 @@ git apply "$here/heat/heat.patch"
 # Cheaper notes of what a submission writes, and where the submit thread spends its time in the log
 cp "$here"/submit/{pages,where}.h dm/gfx/nvn/
 git apply "$here/submit/submit.patch"
+# Fewer spectators, in place of the made frames (off since build 39: ToTo prefers the game's own 30 in those scenes)
+cp "$here/crowd/crowd.h" dm/gfx/nvn/
+git apply "$here/crowd/crowd.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
         NSPhotoLibraryAddUsageDescription: "บันทึกรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
 grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml
