@@ -47,7 +47,7 @@ grep -q 'keys.txt' dm/apple/ResourceDiscovery.swift
 cp "$here/hud/pes_hud.h" dm/ios/Sources/
 git apply "$here/hud/hud.patch"
 # The player's picture settings, and the settings that change while the game runs (the gear)
-cp "$here/picture/pes_picture.h" dm/gfx/nvn/
+cp "$here/picture/pes_picture.h" "$here/picture/pes_extra.h" "$here/picture/pes_extra_msl.h" dm/gfx/nvn/
 git apply "$here/picture/picture.patch"
 # The settings' shader is the one that draws the picture on the screen (up to build 28 it stood in td_dump, and colours and sharpness did nothing)
 sed -n '/^static void present_pipeline(MTLPixelFormat format) {/,/^}/p' dm/gfx/nvn/nvn_mtl.m | grep -q 'src_msl = PIC_MSL;'
@@ -113,6 +113,8 @@ python3 dm/gfx/tools/dmsh_chain.py --header
 git apply "$here/pad/stick.patch"
 # Smooth play on a warm phone: a frame that is late by a millisecond counts too, and the picture's way to the screen is made cheaper before the game goes to 720p
 git apply "$here/heat/smooth.patch"
+# Smooth edges and a glow round bright things, each a switch; they go before the game does when the phone is hot and late
+git apply "$here/picture/extra.patch"
 # The load of a hot phone is lowered again for everybody, once: up to build 59 it gave up the picture even where the phone kept up, and was turned off for it
 sed -i.bak 's/^        self.defaults = defaults$/&\
         if !defaults.bool(forKey: "heat.late") { defaults.set(true, forKey: "heat.late"); defaults.removeObject(forKey: "launcher.DM_HEAT") }/' dm/apple/LauncherSettings.swift

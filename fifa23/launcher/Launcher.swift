@@ -220,7 +220,7 @@ private let settingNames: [String: String] = [
     "DM_TOUCH_CONTROLS": "แสดงปุ่มบนจอ", "DM_RIGHT_STICK_VISIBLE": "แสดงสติ๊กขวาในโหมด 3D",
     "DM_PAD_LABELS": "คำแปลไทยบนปุ่ม",
     "DM_PIC_LOOK": "โทนภาพ", "DM_PIC_BRIGHT": "ความสว่าง", "DM_PIC_CONTRAST": "คอนทราสต์", "DM_PIC_COLOUR": "ความสดของสี",
-    "DM_PIC_WARM": "โทนเย็น/อุ่น", "DM_PIC_SHARP": "ความคม", "DM_ANISO": "ความชัดพื้นสนามไกล ๆ", "DM_GEAR": "ปุ่มฟันเฟืองขณะเล่น",
+    "DM_PIC_WARM": "โทนเย็น/อุ่น", "DM_PIC_SHARP": "ความคม", "DM_PIC_AA": "ลบรอยหยักตามขอบ", "DM_PIC_GLOW": "แสงฟุ้งขณะแข่ง", "DM_ANISO": "ความชัดพื้นสนามไกล ๆ", "DM_GEAR": "ปุ่มฟันเฟืองขณะเล่น",
     "DM_TV": "เมื่อต่อทีวี",
     "DM_HEAT": "ลดภาระเองเมื่อร้อนจนกระตุก", "DM_CROWD": "จำนวนคนดูในสนาม", "DM_SHADOW": "เงา",
 ]
@@ -228,7 +228,7 @@ private let optionNames: [String: String] = [
     "Mirror": "สะท้อนจอ", "Smooth": "ลื่น", "Low lag": "หน่วงต่ำ",
     "Game default": "ตามเกม", "30 fps": "30", "60 fps": "60", "Docked": "ต่อทีวี", "Handheld": "พกพา",
     "Standard": "ปกติ", "Fit": "พอดีจอ", "Full screen": "เต็มจอ",
-    "Natural": "ธรรมชาติ", "Vivid": "สดใส", "Extra vivid": "สดจัด", "Custom": "กำหนดเอง",
+    "Natural": "ธรรมชาติ", "Vivid": "สดใส", "Extra vivid": "สดจัด", "Broadcast": "ถ่ายทอดสด", "Cinema": "ภาพยนตร์", "Soft": "อ่อน", "Strong": "ชัด", "Custom": "กำหนดเอง",
     "Off": "ปิด", "Few": "น้อย", "Half": "ครึ่งนึง", "On the ground": "เฉพาะบนพื้น", "Full": "เต็ม",
 ]
 /// Read once, when the game starts. The rest change in the running game (front_ios.m dm_setting_live).
