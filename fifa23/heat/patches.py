@@ -15,6 +15,16 @@ CUTS = {'4b713267a882da35b4789a5e45823ac4': [(off,) + _near for off in (        
     (0xfe9dc0, '28008052', '08008052', 'match camera: undocking leaves it docked'),   # mov w8, #1 -> #0, the camera's handheld flag
     (0xfde8bc, '28008052', '08008052', 'match camera: undocking leaves it docked'),
     (0xfe9e48, '21008052', '01008052', 'match camera: undocking leaves it docked'),   # mov w1, #1 -> #0, the camera's settings of handheld mode
+] + [
+    # The pool for textures and models, 580 MB in the game's memoryfw.ini, gets 128 MB more out of the 241 that the game leaves free. With mods it ran full while a match was loading: the ball, heads and
+    # badges came out magenta. Fifa::MemoryTypeToAddress rounds each pool's size up to 2 MB (size + 0x1fffff); the branch of this pool alone goes by way of two gaps between functions and adds 0x81fffff
+    (0xa940, '02000014', 'c5ffff17', 'graphics memory: b 0xa854'),
+    (0xa854, '00000000', 'ff0700f9', 'graphics memory: str xzr, [sp, #8], as at 0xa948'),
+    (0xa858, '00000000', '680240f9', 'graphics memory: ldr x8, [x19], as at 0xa94c'),
+    (0xa85c, '00000000', '7effff17', 'graphics memory: b 0xa654'),
+    (0xa654, '00000000', 'e903a152', 'graphics memory: mov w9, #0x81f0000'),
+    (0xa658, '00000000', 'e9ff9f72', 'graphics memory: movk w9, #0xffff'),
+    (0xa65c, '00000000', 'be000014', 'graphics memory: b 0xa954'),
 ]}
 # Where the app's picture setting "wide" changes what the camera sees (fifa23/wide/wide.h); numbers as in dm/host/dm.h
 OBS = {'4b713267a882da35b4789a5e45823ac4': [
