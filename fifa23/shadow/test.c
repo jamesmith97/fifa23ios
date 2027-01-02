@@ -11,9 +11,9 @@ int main(int argc, char **argv) {
     if (argc > 1) {   // the keys are the game's shaders of these names
         FILE *f = fopen(argv[1], "r"); char l[1024]; int ground = 0, self = 0; if (!f) { puts("FAILED: no shader map"); return 1; }
         while (fgets(l, sizeof l, f)) { char file[64], stage[16], key[32], src[200]; int i; if (sscanf(l, "%63s %d %15s %31s %199s", file, &i, stage, key, src) != 5 || strcmp(stage, "vertex")) continue;
-            int want = strstr(src, "#character_shadow") || strstr(src, "#goalnet_shadow") ? SHADOW_GROUND : strstr(src, "#shadowmap") ? SHADOW_SELF : SHADOW_NOT;
+            int want = strstr(src, "#fs_bindless") || strstr(src, "#character_shadow") || strstr(src, "#goalnet_shadow") ? SHADOW_GROUND : strstr(src, "#shadowmap") ? SHADOW_SELF : SHADOW_NOT;
             CHECK(shadow_kind(key) == want, src); ground += want == SHADOW_GROUND; self += want == SHADOW_SELF; }
-        fclose(f); CHECK(ground == 3 && self == 3, "three of each");
+        fclose(f); CHECK(ground == 6 && self == 3, "six on the ground, three on themselves");
     }
     puts(bad ? "shadow: FAILED" : "shadow: ok"); return bad;
 }

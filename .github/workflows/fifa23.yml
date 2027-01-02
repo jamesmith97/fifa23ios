@@ -222,9 +222,9 @@ jobs:
           [ -z "${failed:-}" ] || { echo "::error::The build failed; its log is in the private release"; exit 1; }
           # The Thai translation lies next to the game's language settings; it needs no Xcode step of its own
           app=$(unzip -Z1 "$RUNNER_TEMP/FIFA23.ipa" | grep -m1 -oE '^Payload/[^/]+\.app/' || true)
-          # The players' own shaders are changed for rain (fifa23/wet); without one of them its part of a player would be missing
+          # The players' own shaders are changed for rain (fifa23/wet), those of their shadow in fifa23/shadow; without one of them its part of the picture would be missing
           unzip -Z1 "$RUNNER_TEMP/FIFA23.ipa" > "$RUNNER_TEMP/list"
-          for key in $(python3 -c 'import sys; sys.path.insert(0, "'"$GITHUB_WORKSPACE"'/fifa23/wet"); import wet; print(*wet.WET_SHADERS)'); do grep -q "/${key}_b.metallib$" "$RUNNER_TEMP/list" || { echo "::error::Shader $key is missing"; exit 1; }; done
+          for key in $(python3 -c 'import sys; sys.path.insert(0, "'"$GITHUB_WORKSPACE"'/fifa23/wet"); sys.path.insert(0, "'"$GITHUB_WORKSPACE"'/fifa23/shadow"); import wet, ground; print(*wet.WET_SHADERS, *ground.GROUND_SHADERS)'); do grep -q "/${key}_b.metallib$" "$RUNNER_TEMP/list" || { echo "::error::Shader $key is missing"; exit 1; }; done
           mkdir -p "$RUNNER_TEMP/add/${app}dm"; mv "$RUNNER_TEMP/thai" "$RUNNER_TEMP/add/${app}dm/thai"
           echo "$GITHUB_RUN_NUMBER" > "$RUNNER_TEMP/add/${app}dm/build.txt"   # bug reports name the build
           (cd "$RUNNER_TEMP/add" && zip -qr "$RUNNER_TEMP/FIFA23.ipa" Payload)
