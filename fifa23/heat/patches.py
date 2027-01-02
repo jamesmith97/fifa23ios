@@ -16,13 +16,11 @@ CUTS = {'4b713267a882da35b4789a5e45823ac4': [(off,) + _near for off in (        
     (0xfde8bc, '28008052', '08008052', 'match camera: undocking leaves it docked'),
     (0xfe9e48, '21008052', '01008052', 'match camera: undocking leaves it docked'),   # mov w1, #1 -> #0, the camera's settings of handheld mode
 ]}
-# Where the app's picture setting "wide" changes what the camera sees and how wide the menus are drawn (fifa23/wide/wide.h); numbers as in dm/host/dm.h
+# Where the app's picture setting "wide" changes what the camera sees (fifa23/wide/wide.h); numbers as in dm/host/dm.h
 OBS = {'4b713267a882da35b4789a5e45823ac4': [
     (0x984dc8, 23, 'aa0003f4', 'the camera of the picture, just fetched, in GameSceneManager::SetCamera'),
     (0x984e10, 24, '4ea91d20', 'what a camera sees, before SetViewWindow'),
-    (0xc4b424, 25, 'd10243a1', "the menus' projection, before it is set"),
-    (0xc4b46c, 26, 'bc5e83a1', "the menus' projection, after it is set"),
-    # when a match is being played and when a menu is open, for the same setting
+    # when a match is being played and when a menu is open, for the log
     (0x10230b0, 28, 'a9bd7bfd', 'play: BallTouch'),
     (0x1024994, 29, 'f9402808', 'play: ExitPauseMenu'),
     (0xfeba18, 30, 'd10103ff', 'play: PresDoneEnterGameTransition'),
