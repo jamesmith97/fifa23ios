@@ -56,6 +56,8 @@ OBS = {'4b713267a882da35b4789a5e45823ac4': [
     (0x17508, 41, '52800020', 'menus: a frame without a stadium, in Flow::GameFlow::Render before RenderFE'),
     # the function of PitchWear that prints feet and bodies into the pitch, called for each part of each player (fifa23/slide/slide.h)
     (0x9d5e94, 42, 'd10183ff', 'torn grass: a part of a player who may be down'),
+    # where the game sets a stadium's light and weather: whether it rains on the players (fifa23/wet/wet.h)
+    (0x12a4850, 43, 'd10243ff', 'rain: SportsRNA::SetAttribulatorLookupStadium'),
     # and where the manager's names come out of a save, cut to 32 bytes (fifa23/names/names.h)
     (0x2374088, 27, 'b9012660', 'the names of a career, in DataController::FillUserInfo'),
 ]}

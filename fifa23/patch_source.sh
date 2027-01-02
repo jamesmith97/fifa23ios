@@ -100,6 +100,11 @@ git apply "$here/hud/load.patch"
 # The shadows setting, and less load on a hot phone only when its frames come late
 cp "$here/shadow/shadow.h" dm/gfx/nvn/
 git apply "$here/shadow/shadow.patch"
+# Players wet in the rain: water in the shaders that draw them, which makes this a shader library of its own version
+cp "$here/wet/wet.h" dm/gfx/nvn/
+git apply "$here/wet/wet.patch"
+python3 "$here/wet/wet.py" dm/gfx/tools/dmsh_build.py
+python3 dm/gfx/tools/dmsh_chain.py --header
 # The load of a hot phone is lowered again for everybody, once: up to build 59 it gave up the picture even where the phone kept up, and was turned off for it
 sed -i.bak 's/^        self.defaults = defaults$/&\
         if !defaults.bool(forKey: "heat.late") { defaults.set(true, forKey: "heat.late"); defaults.removeObject(forKey: "launcher.DM_HEAT") }/' dm/apple/LauncherSettings.swift
