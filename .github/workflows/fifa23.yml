@@ -8,6 +8,10 @@ on:
     branches: [main]
     paths: ['.github/workflows/fifa23.yml', 'fifa23/**']
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'Only the pictures: preview'
+        default: ''
 permissions:
   contents: read
 concurrency:
@@ -72,10 +76,14 @@ jobs:
           [ -d "$RUNNER_TEMP/shots" ] || exit 0
           gh release view fifa23-preview --repo "$RELEASE_REPO" > /dev/null 2>&1 || gh release create fifa23-preview --repo "$RELEASE_REPO" --prerelease \
             --title "FIFA 23 launcher pictures" --notes "The launcher and touch buttons on simulated devices; each run replaces them." || true
-          gh release upload fifa23-preview "$RUNNER_TEMP"/shots/* --repo "$RELEASE_REPO" --clobber
+          # One at a time: deleting many old pictures at once got HTTP 500 from GitHub. The checks themselves are done by now, so a picture that stays old is only a warning
+          for f in "$RUNNER_TEMP"/shots/*; do
+            gh release upload fifa23-preview "$f" --repo "$RELEASE_REPO" --clobber || { sleep 5; gh release upload fifa23-preview "$f" --repo "$RELEASE_REPO" --clobber; } || echo "::warning::$(basename "$f") could not be uploaded"
+          done
   # Each kind of job uses a different Mac label: a job that finds no free Mac in 15 minutes is cancelled, and the labels rarely run out together
   check:
     needs: inputs
+    if: inputs.only != 'preview'
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -96,6 +104,19 @@ jobs:
       - name: The choice between 30 and 60 fps
         if: always()
         run: clang -Wall -Wextra -Werror fifa23/fps/test.c -o "$RUNNER_TEMP/fps_test" && "$RUNNER_TEMP/fps_test"
+      - name: Less load while the phone is hot
+        if: always()
+        run: clang -Wall -Wextra -Werror fifa23/heat/test.c -o "$RUNNER_TEMP/heat_test" && "$RUNNER_TEMP/heat_test"
+      - name: Written pages test
+        run: clang -Wall -Wextra -Werror fifa23/submit/test.c -o "$RUNNER_TEMP/submit_test" && "$RUNNER_TEMP/submit_test"
+      - name: The screen's own shape
+        run: clang -Wall -Wextra -Werror fifa23/wide/test.c -o "$RUNNER_TEMP/wide_test" && "$RUNNER_TEMP/wide_test"
+      - name: Names from a career's save
+        run: clang -Wall -Wextra -Werror fifa23/names/test.c -o "$RUNNER_TEMP/names_test" && "$RUNNER_TEMP/names_test"
+      - name: Patches of the game's program
+        run: cd "$RUNNER_TEMP/tl" && python3 -m unittest dm/tools/tests/test_patches.py
+      - name: Spectators setting
+        run: clang -Wall -Wextra -Werror fifa23/crowd/test.c -o "$RUNNER_TEMP/crowd_test" && "$RUNNER_TEMP/crowd_test" "$RUNNER_TEMP/tl/dm/games/01001C8016B4E000/shader_map.tsv"
       - name: Picture settings, on the CPU and the GPU
         if: always()
         run: clang -Wall -Wextra -Werror -fobjc-arc fifa23/picture/test.m -framework Foundation -framework Metal -framework CoreGraphics -o "$RUNNER_TEMP/pic_test" && "$RUNNER_TEMP/pic_test"
@@ -111,6 +132,9 @@ jobs:
       - name: Bug reports
         if: always()
         run: bash fifa23/report/test.sh
+      - name: The key and the update list
+        if: always()
+        run: bash fifa23/access/test.sh
       - name: Game memory in files
         if: always()
         run: |
@@ -118,7 +142,7 @@ jobs:
           DM_GUEST_FILE=1 "$RUNNER_TEMP/ram_test"
   build:
     needs: inputs
-    if: needs.inputs.outputs.token == 'true' && needs.inputs.outputs.ready == 'true'
+    if: needs.inputs.outputs.token == 'true' && needs.inputs.outputs.ready == 'true' && inputs.only != 'preview'
     # GitHub had no free xcode-27 machine twice on 24 December, so this uses macos-26 and its older Metal compiler.
     # xcode-27 has the Metal compiler the shaders were tested with, but its Macs are often all taken; macos-15 makes the same app with Xcode 26
     strategy:
@@ -193,6 +217,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/add/${app}dm"; mv "$RUNNER_TEMP/thai" "$RUNNER_TEMP/add/${app}dm/thai"
           echo "$GITHUB_RUN_NUMBER" > "$RUNNER_TEMP/add/${app}dm/build.txt"   # bug reports name the build
           (cd "$RUNNER_TEMP/add" && zip -qr "$RUNNER_TEMP/FIFA23.ipa" Payload)
+          bash "$GITHUB_WORKSPACE/fifa23/ram/sign.sh" "$RUNNER_TEMP/FIFA23.ipa"   # asks iOS for more memory
       - name: Send the app and log to the private release
         if: always() && env.READY == 'true'
         run: |

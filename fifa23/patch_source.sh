@@ -15,6 +15,12 @@ grep -q Sources/Mods.swift dm/ios/tools/compile_check.py
 cp "$here"/report/Report{,Body}.swift dm/ios/Sources/
 sed -i.bak "s#f'{ios}/Sources/Mods.swift'#f'{ios}/Sources/Report.swift', f'{ios}/Sources/ReportBody.swift', &#" dm/ios/tools/compile_check.py
 grep -q Sources/ReportBody.swift dm/ios/tools/compile_check.py
+# The key a player needs, and the update check
+cp "$here"/access/{License,Updates}.swift dm/ios/Sources/
+sed -i.bak "s#f'{ios}/Sources/Report.swift'#f'{ios}/Sources/License.swift', f'{ios}/Sources/Updates.swift', &#" dm/ios/tools/compile_check.py
+grep -q Sources/License.swift dm/ios/tools/compile_check.py
+# The players' chat, one room with the PES 2018 app
+cp "$here/chat/Chat.m" dm/ios/Sources/
 # iPhones before the A17 Pro have no BC textures: convert them on the GPU as they are uploaded
 cp "$here"/bc/bcx_gpu.[hm] dm/gfx/tex/
 python3 "$here/bc/embed.py" dm/gfx/tex/bcx_msl.inc "$here"/bc/bcx_tables.h "$here"/bc/bcx_core.h "$here"/bc/bcx_kernel.metal
@@ -53,8 +59,31 @@ git apply "$here/metal3/metal3.patch"
 # The game on a TV over its whole screen, and each controller a player of its own
 cp "$here/tv/pes_tv.h" dm/ios/Sources/
 git apply "$here/tv/tv.patch"
+# Less load while the phone is hot
+cp "$here/heat/heat.h" dm/ios/Sources/
+git apply "$here/heat/heat.patch"
+# and the menus stay the same size when it does
+cp "$here/heat/patches.py" dm/games/01001C8016B4E000/
+# Cheaper notes of what a submission writes, and where the submit thread spends its time in the log
+cp "$here"/submit/{pages,where}.h dm/gfx/nvn/
+git apply "$here/submit/submit.patch"
+# Fewer spectators, in place of the made frames (off since build 41: ToTo prefers the game's own 30 in those scenes)
+cp "$here/crowd/crowd.h" dm/gfx/nvn/
+git apply "$here/crowd/crowd.patch"
+# The picture over the whole screen, with the match in its own shape
+cp "$here/wide/wide.h" dm/gfx/nvn/
+git apply "$here/wide/wide.patch"
+# The whole screen is where the setting starts (ToTo, build 52), once also for who has an older choice: up to build 51 the start was "fit", and the launcher had saved it for everybody
+sed -i.bak 's/^        self.defaults = defaults$/&\
+        if !defaults.bool(forKey: "picture.whole") { defaults.set(true, forKey: "picture.whole"); defaults.removeObject(forKey: "launcher.DM_PICTURE_FIT") }/' dm/apple/LauncherSettings.swift
+grep -q '"picture.whole"' dm/apple/LauncherSettings.swift
+# Names in a career's save, cut in the middle of a Thai letter
+cp "$here/names/names.h" dm/gfx/nvn/
+git apply "$here/names/names.patch"
+# How busy the graphics chip is, for the performance HUD
+git apply "$here/hud/load.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
-        NSPhotoLibraryAddUsageDescription: "บันทึกรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
+        NSPhotoLibraryAddUsageDescription: "บันทึกรูปจากแชทหรือรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
 grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml
 # The A18 target lets the compiler use instructions that an M1 iPad does not have (nxnative saw SIGILL); the A13 (iPhone 11) is the oldest chip supported
 sed -i.bak 's/-mcpu=apple-a18/-mcpu=apple-a13/' dm/ios/project.yml dm/ios/tools/compile_check.py

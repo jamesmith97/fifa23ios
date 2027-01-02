@@ -1,0 +1,41 @@
+diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
+index 7f1ce17..011fc17 100644
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -1226,7 +1226,18 @@ static void gpu_tag_begin(uint64_t f) {
+     if (atomic_load(&g_gpu[k].frame) != f) { atomic_store(&g_gpu[k].frame, f); atomic_store(&g_gpu[k].ns, 0); atomic_store(&g_gpu[k].pending, 0); atomic_store(&g_gpu[k].t0, UINT64_MAX); atomic_store(&g_gpu[k].t1, 0); }
+     atomic_fetch_add(&g_gpu[k].pending, 1);
+ }
++// For the performance HUD: how long the GPU has worked for the app so far. Command buffers run on top of each other, and a stretch of time counts once
++static _Atomic uint64_t g_busy_ns;
++uint64_t mtl_gpu_busy_ns(void) { return atomic_load(&g_busy_ns); }
++static void gpu_busy(double g0, double g1) {
++    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static double upto;
++    if (!(g0 > 0 && g1 > g0)) return;
++    pthread_mutex_lock(&mu);
++    if (g1 > upto) { atomic_fetch_add(&g_busy_ns, (uint64_t)((g1 - (g0 > upto ? g0 : upto)) * 1e9)); upto = g1; }
++    pthread_mutex_unlock(&mu);
++}
+ static void gpu_tag_done(uint64_t f, double g0, double g1) {
++    gpu_busy(g0, g1);
+     unsigned k = f % GRING;
+     if (atomic_load(&g_gpu[k].frame) != f) return;
+     double d = g1 - g0;
+diff --git a/dm/ios/Sources/front_ios.m b/dm/ios/Sources/front_ios.m
+index 24f2ccc..d9c26bb 100644
+--- a/dm/ios/Sources/front_ios.m
++++ b/dm/ios/Sources/front_ios.m
+@@ -153,10 +153,11 @@ static void front_ios_power_watch(void) {
+ }
+ 
+ // The performance HUD (pes_hud.h), on unless DM_HUD=0. Its frame rate is the frames put on screen in the last second (nvn_mtl.m counts them; frames the display link merged away are not counted)
+-uint64_t mtl_present_count(void);
++uint64_t mtl_present_count(void); uint64_t mtl_gpu_busy_ns(void);
+ static PesHud *front_ios_hud(int always) {
+     const char *e = getenv("DM_HUD"); if (!always && e && !atoi(e)) return nil;
+-    PesHud *h = [[PesHud alloc] initWithFrame:CGRectZero]; [h startCounting:^{ return mtl_present_count(); }];
++    PesHud *h = [[PesHud alloc] initWithFrame:CGRectZero]; h.gpuBusy = ^{ return mtl_gpu_busy_ns(); };
++    [h startCounting:^{ return mtl_present_count(); }];
+     LOG("front end: performance HUD on");
+     return h;
+ }

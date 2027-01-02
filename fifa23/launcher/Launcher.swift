@@ -201,7 +201,17 @@ private let supportQR = URL(string: "https://github.com/jamesmith97/pes2018-ios/
 private let padLabels = Setting(env: "DM_PAD_LABELS", kind: "toggle", label: "Thai button names", note: "", def: "1",
                                 options: nil, min: nil, max: nil, step: nil, section: "Controls")
 
+/// The chat button over the running game (fifa23/chat).
+private let chatButton = Setting(env: "DM_CHAT", kind: "toggle", label: "Chat button in game", note: "", def: "1",
+                                 options: nil, min: nil, max: nil, step: nil, section: "Game")
+
+@_silgen_name("dm_chat_start") private func chatStart()
+@_silgen_name("dm_chat_show") private func chatShow(_ playing: Int32)
+@_silgen_name("dm_chat_bubble") private func chatBubble() -> UnsafeMutableRawPointer
+@_silgen_name("dm_chat_place") private func chatPlace()
+
 private let settingNames: [String: String] = [
+    "DM_CHAT": "ปุ่มแชทขณะเล่น",
     "DM_FPS_TARGET": "อัตราเฟรม", "DM_RENDER_SCALE": "ความละเอียดภาพ", "DM_OPMODE": "โหมดเครื่อง",
     "DM_PRESENT_UPSCALE": "เพิ่มความคมภาพ", "DM_LANG": "ภาษาในเกม", "DM_PICTURE_FIT": "ขนาดภาพ",
     "DM_HUD": "แสดง HUD ขณะเล่น", "DM_TOUCH_HAPTICS": "สั่นเมื่อแตะปุ่ม", "DM_RUMBLE": "สั่นตามเกม",
@@ -211,20 +221,22 @@ private let settingNames: [String: String] = [
     "DM_PAD_LABELS": "คำแปลไทยบนปุ่ม",
     "DM_PIC_LOOK": "โทนภาพ", "DM_PIC_BRIGHT": "ความสว่าง", "DM_PIC_CONTRAST": "คอนทราสต์", "DM_PIC_COLOUR": "ความสดของสี",
     "DM_PIC_WARM": "โทนเย็น/อุ่น", "DM_PIC_SHARP": "ความคม", "DM_ANISO": "ความชัดพื้นสนามไกล ๆ", "DM_GEAR": "ปุ่มฟันเฟืองขณะเล่น",
-    "DM_TV": "เมื่อต่อทีวี", "DM_FRAMEGEN": "เสริมเฟรมในรีเพลย์/คัตซีนให้ลื่น",
+    "DM_TV": "เมื่อต่อทีวี",
+    "DM_HEAT": "ลดภาระเองเมื่อเครื่องร้อน", "DM_CROWD": "จำนวนคนดูในสนาม",
 ]
 private let optionNames: [String: String] = [
     "Mirror": "สะท้อนจอ", "Smooth": "ลื่น", "Low lag": "หน่วงต่ำ",
     "Game default": "ตามเกม", "30 fps": "30", "60 fps": "60", "Docked": "ต่อทีวี", "Handheld": "พกพา",
-    "Standard": "ปกติ", "Fit": "เห็นครบ", "Fill": "ซูมตัดขอบ", "Stretch": "ยืดเต็มจอ",
+    "Standard": "ปกติ", "Fit": "พอดีจอ", "Full screen": "เต็มจอ",
     "Natural": "ธรรมชาติ", "Vivid": "สดใส", "Extra vivid": "สดจัด", "Custom": "กำหนดเอง",
+    "Off": "ปิด", "Few": "น้อย", "Half": "ครึ่งนึง", "Full": "เต็ม",
 ]
 /// Read once, when the game starts. The rest change in the running game (front_ios.m dm_setting_live).
 private let restartSettings: Set<String> = ["DM_FPS_TARGET", "DM_RENDER_SCALE", "DM_OPMODE", "DM_LANG", "DM_ANISO", "DM_FPS_HOLD", "DM_METAL_HUD", "DM_PAD_LABELS"]
 private let restartText = "↻ มีผลเมื่อเปิดเกมใหม่"
 private let groupNames = ["Picture": "ปรับภาพ", "Game": "เกม", "Controls": "การควบคุม", "Performance": "ประสิทธิภาพ"]
 
-private enum Page: String { case play, files, mods, set, donate, about, memory }
+private enum Page: String { case play, files, mods, set, donate, about, memory, key, update }
 
 // MARK: - Settings
 
@@ -234,7 +246,7 @@ private extension LauncherModel {
     var groups: [SettingGroup] {
         var out = ["Picture", "Game", "Controls", "Performance"].map { SettingGroup(id: $0, rows: []) }
         for s in settings where shown(s) {
-            let picture = s.env.hasPrefix("DM_PIC") || ["DM_PRESENT_UPSCALE", "DM_ANISO", "DM_FRAMEGEN", "DM_TV"].contains(s.env)
+            let picture = s.env.hasPrefix("DM_PIC") || ["DM_PRESENT_UPSCALE", "DM_ANISO", "DM_TV"].contains(s.env)
             out[picture ? 0 : out.firstIndex { $0.id == (s.section ?? "Controls") } ?? 1].rows.append(s)
         }
         return out.filter { !$0.rows.isEmpty }
@@ -356,15 +368,113 @@ private final class CopyPicker: NSObject, UIDocumentPickerDelegate {
     private init(_ done: @escaping ([URL]) -> Void) { self.done = done }
 
     static func show(_ done: @escaping ([URL]) -> Void) {
-        let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow)
-        guard var top = window?.rootViewController else { return }
-        while let next = top.presentedViewController, !next.isBeingDismissed { top = next }
+        guard let top = topController() else { return }
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true), delegate = CopyPicker(done)
         picker.allowsMultipleSelection = true; picker.delegate = delegate; open = delegate
         top.present(picker, animated: true)
     }
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { Self.open = nil; if !urls.isEmpty { done(urls) } }
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { Self.open = nil }
+}
+
+// MARK: - The key and the updates (fifa23/access)
+
+private final class KeyGate: ObservableObject {
+    @Published var key: License?
+    @Published var problem = ""
+    @Published var busy = false
+    init() { find() }
+
+    func find() {
+        do { key = try License.find(in: documents); problem = "" } catch { key = nil; problem = error.localizedDescription }
+        fputs("launcher: key: \(key.map { "\($0.id.prefix(8)), ends \($0.expires)" } ?? problem)\n", stderr)
+    }
+    func take(_ make: () throws -> License) {
+        do {
+            let new = try make()
+            if new.over(at: Date()) { throw License.Problem(new.overText) }
+            try new.save(in: documents); key = new; problem = ""
+        } catch { problem = error.localizedDescription }
+    }
+    func remove() { License.remove(in: documents); find() }
+
+    /// Asks the owner's server, then plays; without a good key it says why.
+    func check(_ play: @escaping () -> Void, refused: @escaping () -> Void) {
+        guard !busy else { return }
+        guard let key else { find(); if self.key == nil { refused() } else { check(play, refused: refused) }; return }
+        busy = true; problem = ""
+        Task { @MainActor in
+            let why = await key.check()
+            self.busy = false
+            if let why { self.problem = why; fputs("launcher: key: \(why)\n", stderr); refused() } else { play() }
+        }
+    }
+}
+
+private final class UpdateModel: ObservableObject {
+    enum State { case idle, looking, failed, latest, new }
+    /// The number the workflow wrote into the app; 0 without one.
+    static let build: Int = {
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("dm/build.txt"), let n = try? String(contentsOf: url, encoding: .utf8) else { return 0 }
+        return Int(n.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
+    }()
+    @Published var state = State.idle
+    @Published var list: UpdateList?
+    @Published var part: Double?   // of the IPA, while it is fetched
+    @Published var amount = ""
+    @Published var problem = ""
+    @Published var stored = false
+    private var download: IPADownload?
+    private var resume: Data?
+
+    /// found: there is a newer build that the player did not skip.
+    func look(_ found: (() -> Void)? = nil) {
+        guard state != .looking, download == nil else { return }
+        state = .looking
+        Task { @MainActor in
+            let list = await UpdateList.load()
+            self.list = list
+            guard let list else { self.state = .failed; return }
+            guard list.build > Self.build else { self.state = .latest; IPAFile.clear(); return }
+            self.state = .new; self.stored = FileManager.default.fileExists(atPath: IPAFile.place(list.build).path)
+            if Self.build > 0, defaults.integer(forKey: "update.skip") != list.build { found?() }
+        }
+    }
+    func skip() { if let list { defaults.set(list.build, forKey: "update.skip") } }
+
+    func fetch() {
+        guard download == nil, let list, let ipa = list.ipa else { return }
+        part = 0; amount = "กำลังเชื่อมต่อ…"; problem = ""
+        download = IPADownload(list, from: ipa, resume: resume) { [weak self] done, all in
+            self?.part = all > 0 ? Double(done) / Double(all) : 0
+            self?.amount = all > 0 ? String(format: "%.0f / %.0f MB", Double(done) / 1e6, Double(all) / 1e6) : String(format: "%.0f MB", Double(done) / 1e6)
+        } done: { [weak self] end, rest in
+            guard let self else { return }
+            self.download = nil; self.part = nil; self.resume = rest
+            switch end {
+            case .stored: self.stored = true; self.share()
+            case .wrong: self.problem = "ไฟล์ที่ได้มาไม่ถูกต้อง ลองใหม่ หรือใช้หน้าดาวน์โหลดแทน"
+            case .failed: self.problem = "โหลดไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตและพื้นที่ว่างแล้วลองใหม่"
+            }
+        }
+    }
+    func stop() { download?.cancel(); download = nil; part = nil }
+
+    /// To the player's signing app.
+    func share() {
+        guard let list, let top = topController() else { return }
+        let sheet = UIActivityViewController(activityItems: [IPAFile.place(list.build)], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = top.view
+        sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+        sheet.popoverPresentationController?.permittedArrowDirections = []
+        top.present(sheet, animated: true)
+    }
+}
+
+private func topController() -> UIViewController? {
+    var top = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController
+    while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
+    return top
 }
 
 // In the system library, without a public header.
@@ -394,6 +504,15 @@ private struct MemoryAllowance {
         return list["com.apple.developer.kernel.increased-memory-limit"] as? Bool == true
     }()
 }
+/// The free disk space when it is too little, else nil. On a phone whose limit is under one and a half times the game's 3.2 GB pool, part of the game's memory is in files (guest_file.h, GF_START_FREE);
+/// without room for them iOS ends the app while a match loads.
+private func lowDisk(_ memory: MemoryAllowance) -> Double? {
+    if let test = ProcessInfo.processInfo.environment["PREVIEW_DISK"].flatMap(Double.init) { return test * 1_073_741_824 }
+    var fs = statfs()
+    guard memory.limit - memory.used < 4.8 * 1_073_741_824, statfs(NSHomeDirectory(), &fs) == 0 else { return nil }
+    let free = Double(fs.f_bavail) * Double(fs.f_bsize)
+    return free < 2.5 * 1_073_741_824 ? free : nil
+}
 private func gigabytes(_ bytes: Double) -> String { String(format: "%.1f GB", bytes / 1_073_741_824) }
 
 private struct LauncherView: View {
@@ -405,8 +524,16 @@ private struct LauncherView: View {
     @StateObject private var picture = SupportPicture()
     @State private var picking = false
     @StateObject private var mods = ModList()
+    @StateObject private var gate = KeyGate()
+    @StateObject private var update = UpdateModel()
+    @State private var code = ""
+    @State private var warningDisk = false
+    @State private var tooFull = 0.0
+    @State private var typing = false   // the alert for a key code
+    @State private var removingKey = false
     @State private var pickingModFolder = false
     @State private var deleting: String?
+    @State private var unread = 0   // chat messages since the page was last open
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var ready: Bool { resources.external ? resources.ready : bundledProblem == nil }
@@ -442,13 +569,23 @@ private struct LauncherView: View {
             }
         }
         .background { ground.ignoresSafeArea() }
+        .alert("ใส่โค้ดคีย์", isPresented: $typing) {
+            TextField("FIFA23-…", text: $code).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit(takeCode)
+            Button("ใส่คีย์", action: takeCode)
+            Button("ยกเลิก", role: .cancel) { code = "" }
+        }
         .foregroundStyle(Look.text)
         .environment(\.locale, Locale(identifier: "th"))
         .preferredColorScheme(.dark)
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("FFChatUnread"))) { unread = $0.object as? Int ?? 0 }
         .task {
+            chatStart()
             if resources.external { resources.rescan() }
             fputs("launcher: memory: \(memory.raised ? "raised" : "not raised"), limit \(gigabytes(memory.limit)) of \(gigabytes(Double(ProcessInfo.processInfo.physicalMemory)))\n", stderr)
             mods.takeDropped()
+            if ProcessInfo.processInfo.environment["PREVIEW_TYPING"] == "1" { typing = true }
+            if ProcessInfo.processInfo.environment["PREVIEW_DISK"] != nil, let free = lowDisk(memory) { tooFull = free; warningDisk = true }
+            update.look { if page == .play { withAnimation(.easeOut(duration: 0.18)) { page = .update } } }
             while !Task.isCancelled {
                 memory = MemoryAllowance()
                 try? await Task.sleep(for: .seconds(2))
@@ -456,6 +593,9 @@ private struct LauncherView: View {
         }
     }
 
+    private func start() {
+        gate.check({ if resources.external { resources.verify(play) } else { play() } }, refused: { withAnimation(.easeOut(duration: 0.18)) { page = .key } })
+    }
     private func show(_ next: Page) { withAnimation(.easeOut(duration: 0.18)) { page = page == next ? .play : next } }
 
     // MARK: background
@@ -508,31 +648,42 @@ private struct LauncherView: View {
             }.font(.system(size: phone ? 16 : 20)).lineLimit(1).minimumScaleFactor(0.8)
             Button {
                 if !ready { withAnimation(.easeOut(duration: 0.18)) { page = .files } }
-                else if resources.external { resources.verify(play) } else { play() }
+                else if let free = lowDisk(memory) { tooFull = free; warningDisk = true }
+                else { start() }
             } label: {
                 HStack(spacing: 12) {
-                    if resources.busy { ProgressView().tint(Look.navy) } else if ready { Image(systemName: "play.fill") }
-                    Text(resources.busy ? "กำลังตรวจไฟล์…" : ready ? "เล่นเกม" : "เลือกไฟล์เกม")
+                    if resources.busy || gate.busy { ProgressView().tint(Look.navy) } else if ready { Image(systemName: "play.fill") }
+                    Text(resources.busy ? "กำลังตรวจไฟล์…" : gate.busy ? "กำลังตรวจคีย์…" : ready ? "เล่นเกม" : "เลือกไฟล์เกม")
                 }
                 .font(.system(size: phone ? 21 : 26, weight: .semibold)).foregroundStyle(Look.navy)
                 .frame(width: phone ? 260 : 340, height: phone ? 58 : 76)
                 .background(Look.mint, in: .capsule).contentShape(.capsule)
                 .shadow(color: Look.navy.opacity(0.5), radius: 20, y: 12)
             }
-            .buttonStyle(.plain).disabled(resources.busy || mods.busy)
+            .buttonStyle(.plain).disabled(resources.busy || mods.busy || gate.busy)
+            .alert("พื้นที่ว่างในเครื่องไม่พอ", isPresented: $warningDisk) {
+                Button("ยกเลิก", role: .cancel) {}
+                Button("เล่นต่อ") { start() }
+            } message: { Text("เหลือ \(gigabytes(tooFull)) เกมอาจเด้งตอนโหลดแมตช์ ลบไฟล์ในเครื่องให้ว่างอย่างน้อย 3 GB แล้วเปิดแอปใหม่") }
             HStack(spacing: 10) {
                 Button { show(.donate) } label: { pill("สนับสนุน", "heart", phone) }.buttonStyle(.plain)
                 Link(destination: contactPage) { pill("ติดต่อสอบถาม", "message", phone) }.buttonStyle(.plain)
                 Button { showReport(playing: false) } label: { pill("แจ้งบัค", "ladybug", phone) }.buttonStyle(.plain)
             }
-            Button { show(.about) } label: {
-                Text("FIFA 23 Launcher · by JPCPhone").font(.footnote).foregroundStyle(Look.dim).contentShape(.rect)
-            }.buttonStyle(.plain)
+            HStack(spacing: 10) {
+                Button { show(.update); update.look() } label: { pill(update.state == .new ? "มีอัปเดตใหม่" : "อัปเดต", update.state == .new ? "arrow.down.circle.fill" : "arrow.down.circle", phone, lit: update.state == .new) }.buttonStyle(.plain)
+                Button { show(.key) } label: { pill("คีย์", gate.key == nil ? "key" : "key.fill", phone) }.buttonStyle(.plain).accessibilityHint(gate.key == nil ? "ยังไม่มีคีย์" : "มีคีย์แล้ว")
+                Button { chatShow(0) } label: { pill(unread > 99 ? "แชท 99+" : unread > 0 ? "แชท \(unread)" : "แชท", "bubble.left.and.bubble.right.fill", phone, lit: unread > 0) }.buttonStyle(.plain)
+                    .accessibilityHint(unread > 0 ? "มี \(unread) ข้อความใหม่" : "คุยกับผู้เล่น FIFA 23 และ PES 2018")
+                Button { show(.about) } label: {
+                    Text("by JPCPhone").font(.footnote).foregroundStyle(Look.dim).frame(minHeight: 44).contentShape(.rect)
+                }.buttonStyle(.plain)
+            }
         }
     }
 
-    private func pill(_ title: String, _ symbol: String, _ phone: Bool) -> some View {
-        Label(title, systemImage: symbol).font(.system(size: phone ? 15 : 17, weight: .medium)).lineLimit(1).fixedSize()
+    private func pill(_ title: String, _ symbol: String, _ phone: Bool, lit: Bool = false) -> some View {
+        Label(title, systemImage: symbol).foregroundStyle(lit ? Look.mint : Look.text).font(.system(size: phone ? 15 : 17, weight: .medium)).lineLimit(1).fixedSize()
             .padding(.horizontal, phone ? 16 : 22).frame(height: phone ? 44 : 52).contentShape(.capsule)
             .glassEffect(.regular.interactive(), in: .capsule)
     }
@@ -581,6 +732,8 @@ private struct LauncherView: View {
             case .donate: donate(phone)
             case .about: about(phone)
             case .memory: memoryPage(phone)
+            case .key: keyPage(phone)
+            case .update: updatePage(phone)
             case .play: EmptyView()
             }
         }
@@ -657,6 +810,78 @@ private struct LauncherView: View {
     }
 
     /// The owner's WWE 2K17 app shows the same: whether the signature lets the app use more memory, how much that is, and what to do about it.
+    @ViewBuilder private func keyPage(_ phone: Bool) -> some View {
+        heading("คีย์เข้าเล่น", phone)
+        if let key = gate.key {
+            box(phone) {
+                aboutRow("คีย์ของ", key.holder); line
+                aboutRow("ใช้ได้ถึง", key.expires == "never" ? "ตลอด" : key.expires)
+            }
+        }
+        if !gate.problem.isEmpty { Text(gate.problem).font(.subheadline.weight(.medium)).foregroundStyle(Look.pink) }
+        if gate.key == nil { Text("วางโค้ดที่ขึ้นต้นด้วย FIFA23- ที่ได้รับจาก JPCPhone").font(.subheadline).foregroundStyle(Look.soft) }
+        // The typing itself is in an alert: a field in the panel would be under a phone's keyboard, and one in ViewThatFits is made anew, and loses the keyboard, each time the room changes
+        Button { typing = true } label: {
+            Label("แตะเพื่อพิมพ์โค้ด FIFA23-…", systemImage: "keyboard").foregroundStyle(Look.soft).lineLimit(1).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                .padding(.horizontal, 16).background(Color.white.opacity(0.12), in: .capsule).contentShape(.capsule)
+        }.buttonStyle(.plain)
+        HStack(spacing: 10) {
+            PasteButton(payloadType: String.self) { words in if let word = words.first { DispatchQueue.main.async { code = word; takeCode() } } }.labelStyle(.titleAndIcon).buttonBorderShape(.capsule).tint(Color.white.opacity(0.25))
+            smallButton("เลือกไฟล์คีย์", "folder") {
+                CopyPicker.show { urls in
+                    gate.take { try License(text: String(contentsOf: urls[0], encoding: .utf8)) }
+                    urls.forEach { try? FileManager.default.removeItem(at: $0) }
+                }
+            }
+            if gate.key != nil { smallButton("ลบคีย์", "trash") { removingKey = true } }
+        }
+        .confirmationDialog("ลบคีย์ออกจากเครื่องนี้", isPresented: $removingKey, titleVisibility: .visible) { Button("ลบคีย์", role: .destructive) { gate.remove() } }
+        Text("แอปตรวจคีย์กับเซิร์ฟเวอร์ตอนกดเล่นเกม จึงต้องต่ออินเทอร์เน็ต คีย์ที่ไม่มีวันหมดอายุเล่นแบบไม่มีเน็ตได้ 7 วันหลังตรวจครั้งล่าสุด").font(.footnote).foregroundStyle(Look.soft)
+    }
+    private func takeCode() { let word = code; if word.isEmpty { return }; gate.take { try License(pasted: word) }; if gate.problem.isEmpty { code = "" } }
+
+    @ViewBuilder private func updatePage(_ phone: Bool) -> some View {
+        heading(update.state == .new ? "มีอัปเดตใหม่" : "อัปเดต", phone)
+        box(phone) {
+            aboutRow("บิ้วในเครื่องนี้", UpdateModel.build > 0 ? "\(UpdateModel.build)" : "-")
+            if let list = update.list { line; aboutRow("บิ้วล่าสุด", "\(list.build)") }
+        }
+        switch update.state {
+        case .looking: ProgressView("กำลังตรวจอัปเดต…").tint(Look.text)
+        case .failed: Text("ตรวจอัปเดตไม่สำเร็จ ลองใหม่อีกครั้ง").foregroundStyle(Look.pink)
+        case .latest: Label("เป็นบิ้วล่าสุดแล้ว", systemImage: "checkmark.circle.fill").foregroundStyle(Look.mint)
+        case .new: newBuild(phone)
+        case .idle: EmptyView()
+        }
+        if update.part == nil, update.state != .looking { smallButton("ตรวจอัปเดตอีกครั้ง", "arrow.clockwise") { update.look() } }
+    }
+
+    @ViewBuilder private func newBuild(_ phone: Bool) -> some View {
+        if let list = update.list {
+            if !list.notes.isEmpty { Text(list.notes).foregroundStyle(Look.soft) }
+            if let part = update.part {
+                ProgressView(value: min(part, 1)) { Text("กำลังโหลด… เปิดแอปค้างไว้จนเสร็จ") } currentValueLabel: { Text(update.amount).monospacedDigit() }.tint(Look.mint)
+                smallButton("ยกเลิก", "xmark") { update.stop() }
+            } else {
+                if list.ipa != nil {
+                    Button { update.stored ? update.share() : update.fetch() } label: {
+                        Label(update.stored ? "ส่งไปแอปเซ็น" : "โหลดในแอป", systemImage: update.stored ? "square.and.arrow.up" : "arrow.down").font(.body.weight(.semibold)).foregroundStyle(Look.navy)
+                            .frame(maxWidth: .infinity, minHeight: phone ? 46 : 54).background(Look.mint, in: .capsule).contentShape(.capsule)
+                    }.buttonStyle(.plain)
+                }
+                if let link = list.page {
+                    HStack(spacing: 10) {
+                        smallButton("เปิดหน้าดาวน์โหลด", "safari") { UIApplication.shared.open(link) }
+                        smallButton("คัดลอกลิงก์", "doc.on.doc") { UIPasteboard.general.string = link.absoluteString }
+                    }
+                }
+                smallButton("ข้ามบิ้วนี้", "forward.end") { update.skip(); show(.update) }
+            }
+            if !update.problem.isEmpty { Text(update.problem).font(.subheadline).foregroundStyle(Look.pink) }
+            Text("เซ็นด้วยใบเซ็นเดิมและ bundle id เดิม แล้วติดตั้งทับ เซฟและไฟล์เกมจะอยู่ครบ อย่าลบแอปเก่าก่อน\nbundle id: \(Bundle.main.bundleIdentifier ?? "-")").font(.footnote).foregroundStyle(Look.restart)
+        }
+    }
+
     @ViewBuilder private func memoryPage(_ phone: Bool) -> some View {
         Label(memory.title, systemImage: memory.raised ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
             .font(.system(size: phone ? 20 : 28, weight: .semibold)).foregroundStyle(memory.raised ? Look.mint : Look.restart).accessibilityAddTraits(.isHeader)
@@ -839,6 +1064,7 @@ private struct LauncherView: View {
         box(phone) {
             aboutRow("FIFA 23 Launcher", "by JPCPhone"); line
             aboutRow("รุ่นเกม", (info("CFBundleShortVersionString") as? String) ?? "-"); line
+            aboutRow("บิ้ว", UpdateModel.build > 0 ? "\(UpdateModel.build)" : "-"); line
             Link(destination: URL(string: "https://github.com/ohxiaoguang/touchline23")!) { aboutRow("ตัวรันเกม", "Touchline 23 (MIT)") }.buttonStyle(.plain)
         }
         Text("โปรเจกต์อิสระของชุมชน ไม่เกี่ยวข้องกับ EA SPORTS หรือ Nintendo ใช้กับไฟล์เกมของคุณเอง").font(.footnote).foregroundStyle(Look.soft)
@@ -858,7 +1084,7 @@ extension ResourceRole: CaseIterable {
 private func settingsHere() -> [Setting]? {
     guard let url = Bundle.main.resourceURL?.appendingPathComponent("dm/launcher.json"), let data = try? Data(contentsOf: url) else { return nil }
     guard let file = try? JSONDecoder().decode(SettingsFile.self, from: data), !file.settings.isEmpty else { fputs("[RED] launcher: dm/launcher.json cannot be read; starting the game\n", stderr); return nil }
-    return file.settings.map(Thai.offer) + [padLabels]
+    return file.settings.map(Thai.offer) + [chatButton, padLabels]
 }
 
 // MARK: - The gear in the game
@@ -919,9 +1145,10 @@ private struct GamePanel: View {
     private func resetPicture() { for s in m.settings where s.env.hasPrefix("DM_PIC_") { m.set(s, s.def) } }
 }
 
-/// Lies over the pad: only the gear and the open panel take touches, so the game can be played beside them.
+/// Lies over the pad: only the gear, the chat button and the open panel take touches, so the game can be played beside them.
 private final class GearView: UIView {
     private let gear = UIButton(type: .custom)
+    private let chat = Unmanaged<UIView>.fromOpaque(chatBubble()).takeUnretainedValue()
     private let model: LauncherModel
     private weak var parent: UIViewController?
     private var panel: UIHostingController<GamePanel>?
@@ -936,6 +1163,8 @@ private final class GearView: UIView {
         gear.tintColor = .white; gear.backgroundColor = UIColor(white: 0, alpha: 0.35); gear.alpha = 0.7; gear.accessibilityLabel = "ตั้งค่า"
         gear.addTarget(self, action: #selector(toggle), for: .touchUpInside)
         addSubview(gear)
+        chat.isHidden = model.values["DM_CHAT"] == "0"; addSubview(chat)
+        if !chat.isHidden { chatStart() }
         watch = model.$values.sink { [weak self] values in self?.send(values) }
     }
     required init?(coder: NSCoder) { nil }
@@ -943,7 +1172,7 @@ private final class GearView: UIView {
     private func send(_ values: [String: String]) {
         for (env, value) in values where sent[env] != value {
             sent[env] = value
-            if !restartSettings.contains(env) { settingLive(env, value) }
+            if env == "DM_CHAT" { chat.isHidden = value == "0" } else if !restartSettings.contains(env) { settingLive(env, value) }
         }
     }
 
@@ -960,12 +1189,14 @@ private final class GearView: UIView {
         super.layoutSubviews()
         let safe = bounds.inset(by: superview?.safeAreaInsets ?? .zero), u = min(bounds.height / 430, 1.3), r = 15 * u   // DmGamepad.m's unit and top row: right of the pencil
         gear.frame = CGRect(x: safe.midX + 138 * u - r, y: safe.minY + 22 * u - r, width: 2 * r, height: 2 * r); gear.layer.cornerRadius = r
+        chatPlace()
         let height = min(safe.height - 16, 620)
         panel?.view.frame = CGRect(x: safe.minX + 4, y: safe.minY + (safe.height - height) / 2, width: min(460, safe.width * 0.56), height: height)
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if let view = panel?.view, view.frame.contains(point) { return super.hitTest(point, with: event) ?? view }
+        if !chat.isHidden, chat.frame.insetBy(dx: -4, dy: -4).contains(point) { return chat }
         return gear.frame.insetBy(dx: -6, dy: -6).contains(point) ? gear : nil
     }
 }
@@ -983,7 +1214,7 @@ public func dmGameSettings(_ viewController: UnsafeMutableRawPointer) -> UnsafeM
 // Shows the launcher over the root view controller and calls done once the settings are in the environment; false (done is not called) when there is no launcher
 @_cdecl("dm_show_launcher")
 public func dmShowLauncher(_ viewController: UnsafeMutableRawPointer, _ done: @convention(c) () -> Void) -> Bool {
-    if ProcessInfo.processInfo.environment["DM_LAUNCHER"] == "0" { fputs("launcher: off (DM_LAUNCHER=0)\n", stderr); return false }
+    if ProcessInfo.processInfo.environment["DM_LAUNCHER"] == "0", (try? License.find(in: documents)) != nil { fputs("launcher: off (DM_LAUNCHER=0)\n", stderr); return false }   // not a way around the key
     guard let settings = settingsHere() else { return false }
     let parent = Unmanaged<UIViewController>.fromOpaque(viewController).takeUnretainedValue()
     let model = LauncherModel(settings)
@@ -996,6 +1227,7 @@ public func dmShowLauncher(_ viewController: UnsafeMutableRawPointer, _ done: @c
         h.dismiss(animated: false) { done() }
     }
     let h = UIHostingController(rootView: view)
+    h.safeAreaRegions = .container   // not .keyboard: the page stays where it is when a keyboard comes up
     h.modalPresentationStyle = .fullScreen
     host = h
     parent.present(h, animated: false)
