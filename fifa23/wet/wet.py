@@ -17,6 +17,8 @@ static inline float wet_cloth(float k, float2 uv, float up) {
     float n = sin(uv.x * 23.0 + 3.0 * sin(uv.y * 17.0)) * sin(uv.y * 29.0 + 2.0 * sin(uv.x * 19.0));
     return saturate(k * 1.25 - 0.30 + 0.22 * up + 0.16 * n);
 }
+// Wet cloth is darker and its colour deeper: what a colour lacks goes first, while white stays a light grey
+static inline float wet_dye(float c, float k) { return c * mix(1.0, mix(0.34, 0.54, saturate(c)), k); }
 '''
 
 def add_water(key, msl, c1):
@@ -35,17 +37,17 @@ def add_water(key, msl, c1):
     if last < 1 or len(c1) % 16 or any(c1[-16:]) or f'fp_c1)._m0[{last}]' in msl: raise ValueError(f'water: {key}: no room in its constants')
     rough, shine = one(r'= fma\((\w+), 32\.0, 1\.0\);'), one(r'float (\w+) = \w+ \* 0\.15999999\d*;')
     square = one(r'float \w+ = (\w+) \* 0\.15999999\d*;')
-    wrap(rough, {CLOTH: '(@) * mix(1.0, 0.30, wet_k)', SKIN: '(@) * mix(1.0, 0.45, wet_k)', HAIR: '(@) * mix(1.0, 0.45, wet_k)'}[kind])
-    wrap(shine, {CLOTH: 'mix((@), max((@), 0.045), wet_k)', SKIN: 'mix((@), max((@) * 1.3, 0.040), wet_k)', HAIR: 'mix((@), max((@) * 1.2, 0.045), wet_k)'}[kind])
+    wrap(rough, {CLOTH: '(@) * mix(1.0, 0.30, wet_k)', SKIN: '(@) * mix(1.0, 0.36, wet_k)', HAIR: '(@) * mix(1.0, 0.36, wet_k)'}[kind])
+    wrap(shine, {CLOTH: 'mix((@), max((@), 0.045), wet_k)', SKIN: 'mix((@), max((@) * 1.5, 0.050), wet_k)', HAIR: 'mix((@), max((@) * 1.4, 0.055), wet_k)'}[kind])
     if kind == CLOTH:
         minus = dict(re.findall(r'float (\w+) = -([^;]+);', msl)); colours = []
         for m in re.finditer(rf'= fma\({square}, (\w+), (\w+)\);', msl):
             at = re.search(r'fp_c1\)\._m0\[(\d+)\]\.([xyzw])', minus.get(m[1], ''))
             if at and abs(struct.unpack_from('<f', c1, 16 * int(at[1]) + 4 * 'xyzw'.index(at[2]))[0] - .16) < 1e-6: colours.append(m[2])
         if len(set(colours)) != 3: raise ValueError(f'water: {key}: {len(set(colours))} colours')
-        for c in colours: wrap(c, '(@) * mix(1.0, 0.56, wet_k)')
+        for c in colours: wrap(c, 'wet_dye(@, wet_k)')
     elif kind == HAIR:   # wet hair is darker: the step from the picture's colours to light
-        msl, n = re.subn(r'(\* )(2\.2000000476837158203125);', r'\1(\2 * (1.0 + 0.30 * wet_k));', msl)
+        msl, n = re.subn(r'(\* )(2\.2000000476837158203125);', r'\1(\2 * (1.0 + 0.50 * wet_k));', msl)
         if n != 3: raise ValueError(f'water: {key}: {n} colours')
     uv, up = one(r'float4 (\w+) \[\[user\(locn5\)\]\]'), one(r'float4 (\w+) \[\[user\(locn1\)\]\]')
     level = f'(*spvDescriptorSet0.fp_c1)._m0[{last}].x'
