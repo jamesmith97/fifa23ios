@@ -13,7 +13,7 @@ WANT = {'data1.big': ('dlc/', 'data/ui/imgassets/settingsimg/ball_', 'data/ui/im
 
 if more:
     names = tuple(Path(more[0]).read_text().split('\n')[:-1]); listed = {x for x in names if x[-1:] != '*'}; begin = tuple(x[:-1] for x in names if x[-1:] == '*')
-    WANT = {f'data{i}.big': names for i in range(10)} | {'patch.big': names}; every = []
+    WANT = {f'data{i}.big': names for i in [*range(10), 'x']} | {'patch.big': names}; every = []
 
 
 def read(f, at, n):
