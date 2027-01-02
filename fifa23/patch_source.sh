@@ -80,6 +80,9 @@ grep -q '"picture.whole"' dm/apple/LauncherSettings.swift
 # Names in a career's save, cut in the middle of a Thai letter
 cp "$here/names/names.h" dm/gfx/nvn/
 git apply "$here/names/names.patch"
+# Torn grass where a player slides
+cp "$here/slide/slide.h" dm/gfx/nvn/
+git apply "$here/slide/slide.patch"
 # How busy the graphics chip is, for the performance HUD
 git apply "$here/hud/load.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\

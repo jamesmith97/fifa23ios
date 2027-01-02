@@ -113,6 +113,8 @@ jobs:
         run: clang -Wall -Wextra -Werror fifa23/wide/test.c -o "$RUNNER_TEMP/wide_test" && "$RUNNER_TEMP/wide_test"
       - name: Names from a career's save
         run: clang -Wall -Wextra -Werror fifa23/names/test.c -o "$RUNNER_TEMP/names_test" && "$RUNNER_TEMP/names_test"
+      - name: Marks of slides on the pitch
+        run: clang -Wall -Wextra -Werror fifa23/slide/test.c -o "$RUNNER_TEMP/slide_test" && "$RUNNER_TEMP/slide_test"
       - name: Patches of the game's program
         run: cd "$RUNNER_TEMP/tl" && python3 -m unittest dm/tools/tests/test_patches.py
       - name: Spectators setting

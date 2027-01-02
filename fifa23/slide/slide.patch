@@ -1,0 +1,21 @@
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -7113,5 +7113,6 @@
+ 
+ #include "wide.h"
+ #include "names.h"
++#include "slide.h"
+ static _Atomic int g_crowd = -1;   // DM_CROWD
+ void mtl_set_crowd(int level) { atomic_store(&g_crowd, level); }
+--- a/dm/host/dm.h
++++ b/dm/host/dm.h
+@@ -79,7 +79,8 @@
+        OBS_F23_CAMERA = 23, OBS_F23_WINDOW = 24, OBS_F23_MENUS = 25, OBS_F23_MENUS_SET = 26, OBS_F23_PLAY = 28,   // FIFA 23 1.0.3: the picture in the screen's own shape (wide.h)
+        OBS_F23_NAMES = 27,                                     // and a career's names, just read from its save (names.h)
+        OBS_F23_FRONT = 41,                                     // a frame without a stadium (wide.h)
+-       OBS_MAX = 42 };
++       OBS_F23_SLIDE = 42,                                     // a part of a player near the ground (slide.h)
++       OBS_MAX = 43 };
+ void gate_obs_set(int id, void (*fn)(const uint64_t *regs));
+ int gate_obs_present(int id);
+ uint64_t now_ns(void);
