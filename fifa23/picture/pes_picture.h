@@ -63,22 +63,22 @@ static inline void pic_uniforms(float u[8], double w, double h) {
 "struct V { float4 p [[position]]; float2 uv; };\n" \
 "vertex V vs(uint id [[vertex_id]]) { float2 uv = float2((id << 1) & 2, id & 2); V o; o.p = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); o.uv = uv; return o; }\n" \
 "struct Crop { float4 rect, edge; float bright, contrast, colour, warm, sharp, dx, dy, on; };\n" \
-"fragment float4 fs(V in [[stage_in]], texture2d<float> t [[texture(0)]], sampler s [[sampler(0)]], constant Crop& c [[buffer(0)]]) {\n" \
-"  float2 uv = in.uv * c.rect.zw + c.rect.xy; float4 o = t.sample(s, clamp(uv, c.edge.xy, c.edge.zw));\n" \
+"fragment half4 fs(V in [[stage_in]], texture2d<half> t [[texture(0)]], sampler s [[sampler(0)]], constant Crop& c [[buffer(0)]]) {\n" \
+"  float2 uv = in.uv * c.rect.zw + c.rect.xy; half4 o = t.sample(s, clamp(uv, c.edge.xy, c.edge.zw));\n" \
 "  if (c.on == 0) return o;\n" \
-"  float3 x = o.rgb;\n" \
+"  half3 x = o.rgb;\n"   /* half: a shader for every dot of the screen, 60 times a second, on a phone that gets hot; the screen has 8 bits a colour */ \
 "  if (c.sharp > 0) {\n"   /* contrast-adaptive sharpening (after AMD's CAS): less where the neighbours already span the range, so edges get no halo */ \
-"    float3 a = t.sample(s, clamp(uv - float2(c.dx, 0), c.edge.xy, c.edge.zw)).rgb, b = t.sample(s, clamp(uv + float2(c.dx, 0), c.edge.xy, c.edge.zw)).rgb;\n" \
-"    float3 d = t.sample(s, clamp(uv - float2(0, c.dy), c.edge.xy, c.edge.zw)).rgb, e = t.sample(s, clamp(uv + float2(0, c.dy), c.edge.xy, c.edge.zw)).rgb;\n" \
-"    float3 lo = min(x, min(min(a, b), min(d, e))), hi = max(x, max(max(a, b), max(d, e)));\n" \
-"    float3 k = -0.2 * c.sharp * sqrt(saturate(min(lo, 1 - hi) / max(hi, 1e-4)));\n" \
-"    x = (x + (a + b + d + e) * k) / (1 + 4 * k);\n" \
+"    half3 a = t.sample(s, clamp(uv - float2(c.dx, 0), c.edge.xy, c.edge.zw)).rgb, b = t.sample(s, clamp(uv + float2(c.dx, 0), c.edge.xy, c.edge.zw)).rgb;\n" \
+"    half3 d = t.sample(s, clamp(uv - float2(0, c.dy), c.edge.xy, c.edge.zw)).rgb, e = t.sample(s, clamp(uv + float2(0, c.dy), c.edge.xy, c.edge.zw)).rgb;\n" \
+"    half3 lo = min(x, min(min(a, b), min(d, e))), hi = max(x, max(max(a, b), max(d, e)));\n" \
+"    half3 k = half(-0.2 * c.sharp) * sqrt(saturate(min(lo, 1.0h - hi) / max(hi, half3(1e-3h))));\n" \
+"    x = (x + (a + b + d + e) * k) / (1.0h + 4.0h * k);\n" \
 "  }\n" \
-"  x = saturate(x * float3(1 + 0.12 * c.warm, 1 + 0.02 * c.warm, 1 - 0.12 * c.warm));\n" \
-"  x = pow(x, float3(1 / c.bright));\n" \
-"  float k = c.contrast - 1; x = k > 0 ? mix(x, x * x * (3 - 2 * x), 2 * k) : mix(x, float3(0.5), -k);\n" \
-"  float l = dot(x, float3(0.2126, 0.7152, 0.0722));\n" \
-"  return float4(saturate(l + (x - l) * c.colour), o.a);\n" \
+"  x = saturate(x * half3(float3(1 + 0.12 * c.warm, 1 + 0.02 * c.warm, 1 - 0.12 * c.warm)));\n" \
+"  if (c.bright != 1) x = pow(x, half3(half(1 / c.bright)));\n" \
+"  half k = half(c.contrast - 1); x = k > 0.0h ? mix(x, x * x * (3.0h - 2.0h * x), half3(2.0h * k)) : mix(x, half3(0.5h), half3(-k));\n" \
+"  half l = dot(x, half3(0.2126h, 0.7152h, 0.0722h));\n" \
+"  return half4(saturate(l + (x - l) * half(c.colour)), o.a);\n" \
 "}\n"
 // The same colour steps on the CPU, for the tests
 static inline void pic_colour(const float u[8], float x[3]) {
