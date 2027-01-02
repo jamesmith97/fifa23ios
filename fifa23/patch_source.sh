@@ -64,6 +64,18 @@ cp "$here/heat/heat.h" dm/ios/Sources/
 git apply "$here/heat/heat.patch"
 # and the menus stay the same size when it does
 cp "$here/heat/patches.py" dm/games/01001C8016B4E000/
+# The locks of the game's own program, made to hold on an iPhone's processor (a match closed itself: one block of memory given out twice)
+cp "$here/locks/fifa_locks.py" dm/tools/
+python3 - <<'PY'
+p = 'dm/tools/patch_nso.py'; s = open(p).read()
+after = "    IMG[off:off + len(nb)] = nb\n"
+assert s.count(after) == 1
+s = s.replace(after, after + """if BUILD_ID == '4b713267a882da35b4789a5e45823ac4':
+    from fifa_locks import acquire
+    n_acquire = acquire(IMG, TEXT_END); print(f'locks: {n_acquire} ldxr made ldaxr'); assert n_acquire > 10000
+""")
+open(p, 'w').write(s)
+PY
 # Cheaper notes of what a submission writes, and where the submit thread spends its time in the log
 cp "$here"/submit/{pages,where}.h dm/gfx/nvn/
 git apply "$here/submit/submit.patch"
