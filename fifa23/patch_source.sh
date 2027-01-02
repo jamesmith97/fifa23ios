@@ -73,9 +73,10 @@ git apply "$here/crowd/crowd.patch"
 # The picture over the whole screen, with the match in its own shape
 cp "$here/wide/wide.h" dm/gfx/nvn/
 git apply "$here/wide/wide.patch"
-# Who had one of the older ways to cover the screen (crop, stretch) keeps a covered screen
-sed -i.bak 's/^            let saved = defaults.string(forKey: "launcher." + s.env)$/&.map { s.env == "DM_PICTURE_FIT" \&\& ["fill", "stretch"].contains($0) ? "wide" : $0 }/' dm/apple/LauncherSettings.swift
-grep -q '"stretch"' dm/apple/LauncherSettings.swift
+# The whole screen is where the setting starts (ToTo, build 52), once also for who has an older choice: up to build 51 the start was "fit", and the launcher had saved it for everybody
+sed -i.bak 's/^        self.defaults = defaults$/&\
+        if !defaults.bool(forKey: "picture.whole") { defaults.set(true, forKey: "picture.whole"); defaults.removeObject(forKey: "launcher.DM_PICTURE_FIT") }/' dm/apple/LauncherSettings.swift
+grep -q '"picture.whole"' dm/apple/LauncherSettings.swift
 # Names in a career's save, cut in the middle of a Thai letter
 cp "$here/names/names.h" dm/gfx/nvn/
 git apply "$here/names/names.patch"
