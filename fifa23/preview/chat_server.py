@@ -8,7 +8,7 @@ messages = []
 message('สวัสดีครับ มีใครเล่น PES อยู่มั้ย', 'ต้น')
 message('เล่นอยู่ครับ', 'บอล', reply_to=1, reply_name='ต้น', reply_text='สวัสดีครับ มีใครเล่น PES อยู่มั้ย')
 message('อัปเดตใหม่มาแล้วนะครับ ลองโหลดไปเล่นกันได้เลย', 'JPCPhone', dev=1)
-message('ภาพสวยมาก', 'นัท', image=1)
+message('What a goal! Anyone up for a match tonight?', 'Leo', image=1)
 message('ไฟล์ตั้งค่าของผม', 'มายด์', file=1, file_name='settings.txt', file_size=2048)
 message('ขอบคุณครับ เดี๋ยวลองดู ข้อความนี้ยาวหน่อยเพื่อดูว่าตัดบรรทัดถูกไหมเวลาหน้าต่างแคบอยู่ข้างภาพเกม', 'ต้น')
 def picture(w=320, h=180):
@@ -23,11 +23,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path); q = dict(urllib.parse.parse_qsl(url.query))
         if url.path == '/chat/img': return self.answer(picture(), 'image/png')
         out = {'messages': [m for m in messages if m['id'] > int(q.get('after', 0))], 'online': 7}
-        if 'from' in q: out.update(reactions=[{'message': 3, 'emoji': '👍', 'n': 4}, {'message': 3, 'emoji': '❤️', 'n': 2}], mine=[{'message': 3, 'emoji': '👍'}], hidden=[])
+        if 'from' in q: out.update(reactions=[{'message': 3, 'emoji': '👍', 'n': 4}, {'message': 3, 'emoji': '❤️', 'n': 2}], mine=[{'message': 3, 'emoji': '👍'}], hidden=[], own=[m['id'] for m in messages if m.get('mine')],
+                                 edits=[{k: m[k] for k in ('id', 'text', 'edited')} for m in messages if m.get('edited')])
         self.answer(out)
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['content-length'])))
-        if self.path == '/chat': message(body['text'], body['name'], at=int(time.time() * 1000))
+        if self.path == '/chat': message(body['text'], body['name'], at=int(time.time() * 1000), mine=1)
+        if self.path == '/chat/edit': messages[body['id'] - 1].update(text=body['text'], edited=int(time.time() * 1000))
         self.answer({'ok': len(body.get('device', body.get('id', ''))) == 32, 'online': 7})
     def log_message(self, *a): pass
 http.server.ThreadingHTTPServer(('127.0.0.1', int(sys.argv[1])), Handler).serve_forever()
