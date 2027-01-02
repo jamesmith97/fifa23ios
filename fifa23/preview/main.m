@@ -113,7 +113,7 @@ static void testChat(int playing) {
         self.view.backgroundColor = [UIColor colorWithRed:0.18 green:0.45 blue:0.22 alpha:1];
         UIView *pad = dm_gamepad_view(self.view.bounds); [self.view addSubview:pad];
         PesHud *hud = [[PesHud alloc] initWithFrame:pes_hud_frame(self.view.bounds, self.view.safeAreaInsets)]; [self.view addSubview:hud];
-        double start = CACurrentMediaTime(); [hud startCounting:^{ return (uint64_t)((CACurrentMediaTime() - start) * 60); }];
+        double start = CACurrentMediaTime(); hud.gpuBusy = ^{ return (uint64_t)((CACurrentMediaTime() - start) * 0.55e9); }; [hud startCounting:^{ return (uint64_t)((CACurrentMediaTime() - start) * 60); }];
         UIView *gear = dm_game_settings((__bridge void *)self); expect(gear != nil, @"the gear is there"); [self.view addSubview:gear]; [gear layoutIfNeeded];
         if (getenv("PREVIEW_GEAR")) {
             UIButton *b = (UIButton *)gear.subviews.firstObject;

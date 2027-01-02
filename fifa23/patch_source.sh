@@ -80,6 +80,8 @@ grep -q '"picture.whole"' dm/apple/LauncherSettings.swift
 # Names in a career's save, cut in the middle of a Thai letter
 cp "$here/names/names.h" dm/gfx/nvn/
 git apply "$here/names/names.patch"
+# How busy the graphics chip is, for the performance HUD
+git apply "$here/hud/load.patch"
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
         NSPhotoLibraryAddUsageDescription: "บันทึกรูปจากแชทหรือรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
 grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml

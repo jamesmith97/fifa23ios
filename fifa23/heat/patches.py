@@ -31,9 +31,11 @@ OBS = {'4b713267a882da35b4789a5e45823ac4': [
     (0x101c188, 33, 'd10483ff', 'menus: EnterKitSelect'),
     (0x1025198, 34, 'd10103ff', 'menus: EnterSideSelect'),
     (0x1025298, 35, 'd10103ff', 'menus: EnterTeamSelect'),
-    (0x1025018, 36, 'd10183ff', 'play: ExitKitSelect'),
+    (0x1025018, 36, 'd10183ff', 'menus: ExitKitSelect'),
     (0x1027a30, 37, 'd10103ff', 'play: PracticeModeExitFE'),
     (0x101f2c4, 38, 'd10183ff', 'play: Kickoff'),
+    (0x102369c, 39, 'd10103ff', 'menus: QuitMatch'),
+    (0x1023734, 40, 'd10103ff', 'menus: EndMatch'),
     # and where the manager's names come out of a save, cut to 32 bytes (fifa23/names/names.h)
     (0x2374088, 27, 'b9012660', 'the names of a career, in DataController::FillUserInfo'),
 ]}
