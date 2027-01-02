@@ -25,6 +25,15 @@ CUTS = {'4b713267a882da35b4789a5e45823ac4': [(off,) + _near for off in (        
     (0xa654, '00000000', 'e903a152', 'graphics memory: mov w9, #0x81f0000'),
     (0xa658, '00000000', 'e9ff9f72', 'graphics memory: movk w9, #0xffff'),
     (0xa65c, '00000000', 'be000014', 'graphics memory: b 0xa954'),
+    # The practice arena's score panel stayed up in the match that followed when the player left the arena with the panel open: its words and background went with the arena's pictures, and an orange line was
+    # left across the pitch. SkillGames::RatingOverlay is taken down without clearing what it shows; now its destructor does that first, as RatingOverlay::Hide does. By way of two gaps between functions
+    (0x6949bc, 'fd030091', 'b6dcff17', 'score panel of the arena: b 0x68bc94'),
+    (0x68bc94, '00000000', 'fd030091', 'score panel of the arena: mov x29, sp, as at 0x6949bc'),
+    (0x68bc98, '00000000', 'f30300aa', 'score panel of the arena: mov x19, x0'),
+    (0x68bc9c, '00000000', '4affff17', 'score panel of the arena: b 0x68b9c4'),
+    (0x68b9c4, '00000000', 'ac1e0094', 'score panel of the arena: bl AbsOverlayController::HideView'),
+    (0x68b9c8, '00000000', 'e00313aa', 'score panel of the arena: mov x0, x19'),
+    (0x68b9cc, '00000000', 'fd230014', 'score panel of the arena: b 0x6949c0'),
 ]}
 # Where the app's picture setting "wide" changes what the camera sees (fifa23/wide/wide.h); numbers as in dm/host/dm.h
 OBS = {'4b713267a882da35b4789a5e45823ac4': [

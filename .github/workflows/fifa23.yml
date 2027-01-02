@@ -121,6 +121,8 @@ jobs:
         run: cd "$RUNNER_TEMP/tl" && python3 -m unittest dm/tools/tests/test_patches.py
       - name: Spectators setting
         run: clang -Wall -Wextra -Werror fifa23/crowd/test.c -o "$RUNNER_TEMP/crowd_test" && "$RUNNER_TEMP/crowd_test" "$RUNNER_TEMP/tl/dm/games/01001C8016B4E000/shader_map.tsv"
+      - name: Shadows setting
+        run: clang -Wall -Wextra -Werror fifa23/shadow/test.c -o "$RUNNER_TEMP/shadow_test" && "$RUNNER_TEMP/shadow_test" "$RUNNER_TEMP/tl/dm/games/01001C8016B4E000/shader_map.tsv"
       - name: Picture settings, on the CPU and the GPU
         if: always()
         run: clang -Wall -Wextra -Werror -fobjc-arc fifa23/picture/test.m -framework Foundation -framework Metal -framework CoreGraphics -o "$RUNNER_TEMP/pic_test" && "$RUNNER_TEMP/pic_test"

@@ -97,6 +97,13 @@ cp "$here/slide/slide.h" dm/gfx/nvn/
 git apply "$here/slide/slide.patch"
 # How busy the graphics chip is, for the performance HUD
 git apply "$here/hud/load.patch"
+# The shadows setting, and less load on a hot phone only when its frames come late
+cp "$here/shadow/shadow.h" dm/gfx/nvn/
+git apply "$here/shadow/shadow.patch"
+# The load of a hot phone is lowered again for everybody, once: up to build 59 it gave up the picture even where the phone kept up, and was turned off for it
+sed -i.bak 's/^        self.defaults = defaults$/&\
+        if !defaults.bool(forKey: "heat.late") { defaults.set(true, forKey: "heat.late"); defaults.removeObject(forKey: "launcher.DM_HEAT") }/' dm/apple/LauncherSettings.swift
+grep -q '"heat.late"' dm/apple/LauncherSettings.swift
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
         NSPhotoLibraryAddUsageDescription: "บันทึกรูปจากแชทหรือรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
 grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml
