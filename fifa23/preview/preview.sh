@@ -28,7 +28,7 @@ for f in "$src"/dm/ios/Sources/{DmGamepad,Chat}.m "$here/main.m"; do
 done
 xcrun swiftc -target $target -sdk "$sdk" -swift-version 5 -parse-as-library -suppress-warnings -o "$app/Preview" \
   "$src"/dm/apple/{AboutTouchline,LauncherSettings,ResourceDiscovery}.swift "$src/gui/Sources/PackagingModel/Localization.swift" \
-  "$src"/dm/ios/Sources/{BundledResources,Mods,License,Updates,Report,ReportBody,Launcher}.swift "$obj"/*.o -framework UIKit -framework GameController -framework CoreMotion
+  "$src"/dm/ios/Sources/{BundledResources,Mods,License,Updates,Report,ReportBody,Translate,Launcher}.swift "$obj"/*.o -framework UIKit -framework GameController -framework CoreMotion
 codesign -s - -f "$app"
 
 # A made-up chat, so that no player's words are in the pictures
@@ -71,7 +71,8 @@ print(next(t["identifier"] for n in names for t in reversed(types) if t["name"].
   shot "$dev" $kind-gear SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_GEAR=1
   shot "$dev" $kind-report SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_REPORT=1
   shot "$dev" $kind-chat SIMCTL_CHILD_DM_LAUNCHER_PAGE=play SIMCTL_CHILD_PREVIEW_CHAT=1
-  shot "$dev" $kind-chat-game SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_CHAT=1
+  wait=24 shot "$dev" $kind-chat-game SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_CHAT=1
+  wait=28 shot "$dev" $kind-chat-translate SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_CHAT=1 SIMCTL_CHILD_PREVIEW_TRANSLATE=1
   shot "$dev" $kind-moved SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_EDIT=1
   shot "$dev" $kind-edit SIMCTL_CHILD_PREVIEW_PAD=1 SIMCTL_CHILD_PREVIEW_EDIT=1 SIMCTL_CHILD_PREVIEW_STAY=1
   xcrun simctl shutdown "$dev"

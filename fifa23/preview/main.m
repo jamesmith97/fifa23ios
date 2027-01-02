@@ -80,6 +80,40 @@ static UIViewController *chatPage(void) { UIViewController *c = UIApplication.sh
 - (CGPoint)translationInView:(UIView *)v { return CGPointMake(-120, 400); }
 - (UIGestureRecognizerState)state { return UIGestureRecognizerStateEnded; }
 @end
+static NSString *textAt(UITableView *t, NSInteger row) { return [t.dataSource tableView:t cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]].textLabel.attributedText.string; }
+@interface Press : UILongPressGestureRecognizer   // a finger held on a message
+@property CGPoint at;
+@end
+@implementation Press
+- (UIGestureRecognizerState)state { return UIGestureRecognizerStateBegan; }
+- (CGPoint)locationInView:(UIView *)v { return self.at; }
+@end
+static UIButton *menuButton(UIView *v, NSString *title) {
+    if ([v isKindOfClass:UIButton.class] && [((UIButton *)v).currentTitle containsString:title]) return (UIButton *)v;
+    for (UIView *s in v.subviews) { UIButton *b = menuButton(s, title); if (b) return b; }
+    return nil;
+}
+static void hold(UIViewController *page, UITableView *t, NSInteger row) {
+    NSIndexPath *ip = [NSIndexPath indexPathForRow:row inSection:0]; [t scrollToRowAtIndexPath:ip atScrollPosition:UITableViewScrollPositionMiddle animated:NO]; [t layoutIfNeeded];
+    CGRect r = [t rectForRowAtIndexPath:ip]; Press *p = [Press new]; p.at = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)); [page performSelector:NSSelectorFromString(@"longPressed:") withObject:p];
+}
+// Another's message can be translated but not changed; the own one can be changed, and the menu of it is left for the picture
+static void testChatEdit(UIViewController *page, UITableView *t, NSInteger row) { @try {
+    hold(page, t, 3); UIView *menu = [page valueForKey:@"_menu"];
+    expect(menuButton(menu, @"แปลภาษา") && !menuButton(menu, @"แก้ไขข้อความ"), @"another's message can be translated, not changed");
+    [page performSelector:NSSelectorFromString(@"closeMenu")];
+    hold(page, t, row); menu = [page valueForKey:@"_menu"]; UIButton *edit = menuButton(menu, @"แก้ไขข้อความ"); UITextField *field = [page valueForKey:@"_field"];
+    expect(edit != nil, @"the own message can be changed");
+    field.text = @"ร่าง"; [edit sendActionsForControlEvents:UIControlEventTouchUpInside];
+    expect([field.text isEqual:@"ทักจาก FIFA 23 ครับ"], @"its words come into the text field");
+    field.text = @"ทักจาก FIFA 23 ครับ (แก้แล้ว)"; [page performSelector:NSSelectorFromString(@"sendTapped")];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        expect([t numberOfRowsInSection:0] == row + 1 && [textAt(t, row) containsString:@"(แก้แล้ว)"] && [textAt(t, row) containsString:@"· แก้ไขแล้ว"], @"the changed message is shown as changed");
+        expect([field.text isEqual:@"ร่าง"], @"what was being written comes back"); field.text = @""; [field resignFirstResponder];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ hold(page, t, getenv("PREVIEW_TRANSLATE") ? 3 : row);
+            if (getenv("PREVIEW_TRANSLATE")) [menuButton([page valueForKey:@"_menu"], @"แปลภาษา") sendActionsForControlEvents:UIControlEventTouchUpInside]; });
+    });
+} @catch (NSException *e) { NSLog(@"FAIL: %@", e); } }
 static void testChat(int playing) {
     NSUserDefaults *ud = NSUserDefaults.standardUserDefaults; [ud setObject:@"ผู้เล่นใหม่" forKey:@"chat_name"]; [ud setDouble:0 forKey:@"chat_last_seen"];
     dm_chat_show(playing);
@@ -96,6 +130,7 @@ static void testChat(int playing) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
             expect([t numberOfRowsInSection:0] == had + 1, @"a message sent comes back in the chat");
             expect([ud doubleForKey:@"chat_last_seen"] >= had + 1, @"what was shown counts as read");
+            if (playing) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ testChatEdit(page, t, had); });
         });
     } @catch (NSException *e) { NSLog(@"FAIL: %@", e); } });
 }

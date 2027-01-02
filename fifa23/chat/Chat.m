@@ -2,6 +2,8 @@
 // The page is that app's own (pes2018-ios, runtime/ios/chat.mm), in this launcher's colours and without its notifications outside the app.
 //   GET  /chat?after=<id>[&from=<oldest id shown>&device=<id>] -> messages, online, reactions, mine, hidden
 //   POST /chat { device, name, text, image?, file?, file_name?, reply_to?, admin? } -> { ok, reason? }
+//     with from and device also own (ids this phone may change) and edits (id, text, edited of changed messages)
+//   POST /chat/edit { device, id, text } -> { ok, reason? }
 //   GET  /chat/img?id=   GET /chat/file?id=   POST /chat/react   POST /chat/admin   POST /ping { id } (who is online)
 // Opened from the launcher and from the button that floats over the running game (dm_chat_bubble). A long press on the title asks for the owner's password, which stays on the phone.
 #import <UIKit/UIKit.h>
@@ -38,6 +40,7 @@ static NSString *chat_device(void) {
 @end
 
 void dm_chat_show(int playing);
+void dm_chat_translate(void *page, const char *text, double x, double y, double width, double height);   // Translate.swift
 
 static NSData* ff_jpeg(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
 {
@@ -95,6 +98,9 @@ static NSData* ff_jpeg(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
     UIView* _menu;          // the long-press emoji bar and its dimmed backdrop
     UIButton* _bell;        // chat notifications on/off
     NSDictionary* _replyTo; // the message being answered (long press > ตอบกลับ)
+    NSDictionary* _editing; // the own message being changed (long press > แก้ไขข้อความ)
+    NSString* _draft;       // what was in the text field before that
+    NSSet<NSNumber*>* _own; // the messages this phone may change; nil from a server that does not say
     UIButton* _replyBar;    // "↩️ ตอบกลับ name: text  ✕" above the text field
     NSCache<NSNumber*, UIImage*>* _images;
     NSMutableSet<NSNumber*>* _imageLoading;
@@ -494,7 +500,7 @@ static NSData* ff_jpeg(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
             // Read up to here: the launcher's 💬 badge counts from this id.
             if (s->_lastId > [NSUserDefaults.standardUserDefaults doubleForKey:@"chat_last_seen"])
                 [NSUserDefaults.standardUserDefaults setDouble:(double)s->_lastId forKey:@"chat_last_seen"];
-            s->_note.text = s->_messages.count ? @"สุภาพกันนะครับ · กดค้างที่ข้อความเพื่อรีแอ็กหรือก๊อป" : @"ยังไม่มีข้อความ เริ่มทักทายได้เลย";
+            s->_note.text = s->_messages.count ? @"สุภาพกันนะครับ · กดค้างที่ข้อความเพื่อรีแอ็ก แปล หรือแก้ไข" : @"ยังไม่มีข้อความ เริ่มทักทายได้เลย";
             BOOL reactionsChanged = NO;
             if ([obj[@"reactions"] isKindOfClass:NSArray.class]) {
                 NSMutableDictionary* all = [NSMutableDictionary dictionary];
@@ -514,6 +520,9 @@ static NSData* ff_jpeg(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
                 s->_reactions = all;
                 s->_mine = mine;
             }
+            if ([obj[@"own"] isKindOfClass:NSArray.class]) s->_own = [NSSet setWithArray:[obj[@"own"] valueForKey:@"longLongValue"]];
+            for (NSDictionary* e in [obj[@"edits"] isKindOfClass:NSArray.class] ? obj[@"edits"] : @[])
+                if ([e isKindOfClass:NSDictionary.class] && [s takeEdit:e]) reactionsChanged = YES;
             if ([obj[@"hidden"] isKindOfClass:NSArray.class] && [obj[@"hidden"] count]) {
                 NSSet* gone = [NSSet setWithArray:[obj[@"hidden"] valueForKey:@"longLongValue"]];
                 NSIndexSet* drop = [s->_messages indexesOfObjectsPassingTest:^BOOL(NSDictionary* m, NSUInteger i, BOOL* stop) {
@@ -550,6 +559,27 @@ static NSData* ff_jpeg(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
     }] resume];
 }
 
+// A message its sender changed: its new text here, and in the answers to it. YES when that is news.
+- (BOOL)takeEdit:(NSDictionary*)e
+{
+    if (![e[@"text"] isKindOfClass:NSString.class]) return NO;
+    const long long wanted = [e[@"id"] longLongValue];
+    BOOL news = NO;
+    for (NSUInteger i = 0; i < _messages.count; i++) {
+        NSDictionary* m = _messages[i];
+        NSMutableDictionary* now = [m mutableCopy];
+        if ([m[@"id"] longLongValue] == wanted) { now[@"text"] = e[@"text"]; now[@"edited"] = e[@"edited"] ?: @1; }
+        else if ([m[@"reply_to"] isKindOfClass:NSNumber.class] && [m[@"reply_to"] longLongValue] == wanted) {
+            NSString* text = e[@"text"];
+            now[@"reply_text"] = text.length > 80 ? [text substringToIndex:80] : text;
+        } else continue;
+        if ([now isEqualToDictionary:m]) continue;
+        _messages[i] = now;
+        news = YES;
+    }
+    return news;
+}
+
 - (BOOL)textFieldShouldReturn:(UITextField*)textField
 {
     [self sendTapped];
@@ -563,7 +593,43 @@ static NSData* ff_jpeg(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
     NSString* text = [_field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!text.length) return;
     if (text.length > 200) text = [text substringToIndex:200];
+    if (_editing) { [self sendEdit:text]; return; }
     [self post:@{@"device": _device ?: @"", @"name": name, @"text": text}];
+}
+
+- (void)sendEdit:(NSString*)text
+{
+    NSNumber* mid = @([_editing[@"id"] longLongValue]);
+    if ([text isEqual:_editing[@"text"]]) { [self cancelReply]; return; }
+    _send.enabled = NO;
+    NSMutableURLRequest* req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[_server stringByAppendingString:@"/chat/edit"]]];
+    req.HTTPMethod = @"POST";
+    req.timeoutInterval = 8;
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"device": _device ?: @"", @"id": mid, @"text": text} options:0 error:nil];
+    __weak FFChatViewController* weakSelf = self;
+    [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData* data, NSURLResponse* response, NSError* error) {
+        id obj = (data && !error) ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            FFChatViewController* s = weakSelf;
+            if (!s) return;
+            s->_send.enabled = YES;
+            if ([obj isKindOfClass:NSDictionary.class] && [obj[@"ok"] boolValue]) {
+                if ([s->_editing[@"id"] longLongValue] == mid.longLongValue) [s cancelReply];
+                [s takeEdit:@{@"id": mid, @"text": text, @"edited": @1}];
+                [s->_table reloadData];
+                s->_note.text = @"แก้ไขข้อความแล้ว";
+                return;
+            }
+            // The bar about the message covers the note, so this is an alert
+            NSString* reason = [obj isKindOfClass:NSDictionary.class] ? obj[@"reason"] : nil;
+            UIAlertController* a = [UIAlertController alertControllerWithTitle:@"แก้ไขไม่สำเร็จ"
+                message:[reason isEqual:@"slow"] ? @"แก้ไขถี่เกินไป รอสักครู่แล้วลองใหม่" : [reason isEqual:@"banned"] ? @"เครื่องนี้ถูกปิดการส่งข้อความ"
+                      : [reason isEqual:@"gone"] ? @"ข้อความนี้ถูกลบไปแล้ว" : @"ลองใหม่อีกครั้ง" preferredStyle:UIAlertControllerStyleAlert];
+            [a addAction:[UIAlertAction actionWithTitle:@"ตกลง" style:UIAlertActionStyleDefault handler:nil]];
+            [s presentViewController:a animated:YES completion:nil];
+        });
+    }] resume];
 }
 
 - (void)photoTapped
@@ -668,7 +734,7 @@ static NSData* ff_jpeg(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
             NSForegroundColorAttributeName: UIColor.whiteColor, NSBackgroundColorAttributeName: DevRed(),
             NSFontAttributeName: [UIFont systemFontOfSize:10 weight:UIFontWeightHeavy]}]];
     if (dev) [s appendAttributedString:[[NSAttributedString alloc] initWithString:@"  "]];
-    [s appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@\n", time]
+    [s appendAttributedString:[[NSAttributedString alloc] initWithString:[time stringByAppendingString:[m[@"edited"] isKindOfClass:NSNumber.class] ? @" · แก้ไขแล้ว\n" : @"\n"]
         attributes:@{NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.4], NSFontAttributeName: [UIFont systemFontOfSize:11]}]];
     NSDictionary* body = @{NSForegroundColorAttributeName: UIColor.whiteColor, NSFontAttributeName: [UIFont systemFontOfSize:15]};
     if ([m[@"reply_to"] isKindOfClass:NSNumber.class] && [m[@"reply_to"] longLongValue] > 0) {
@@ -932,7 +998,7 @@ static NSData* ff_jpeg(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
             FFChatViewController* s = weakSelf;
             if (!s) return;
             if (!saved) { s->_note.text = @"โหลดไฟล์ไม่สำเร็จ ลองใหม่อีกครั้ง"; return; }
-            s->_note.text = @"สุภาพกันนะครับ · กดค้างที่ข้อความเพื่อรีแอ็กหรือก๊อป";
+            s->_note.text = @"สุภาพกันนะครับ · กดค้างที่ข้อความเพื่อรีแอ็ก แปล หรือแก้ไข";
             UIActivityViewController* share = [[UIActivityViewController alloc] initWithActivityItems:@[ saved ] applicationActivities:nil];
             share.popoverPresentationController.sourceView = source ?: s.view;
             share.popoverPresentationController.sourceRect = source ? source.bounds : CGRectMake(s.view.bounds.size.width / 2, s.view.bounds.size.height / 2, 1, 1);
@@ -992,6 +1058,9 @@ static NSData* ff_jpeg(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
     [actions addObject:[self menuButton:@"↩️ ตอบกลับ" action:@selector(replyTapped:) row:ip.row]];
     NSString* text = [m[@"text"] isKindOfClass:NSString.class] ? m[@"text"] : @"";
     if (text.length) [actions addObject:[self menuButton:@"📋 คัดลอกข้อความ" action:@selector(copyTapped:) row:ip.row]];
+    if (text.length) [actions addObject:[self menuButton:@"🌐 แปลภาษา" action:@selector(translateTapped:) row:ip.row]];
+    if (text.length && [_own containsObject:@([m[@"id"] longLongValue])])
+        [actions addObject:[self menuButton:@"✏️ แก้ไขข้อความ" action:@selector(editTapped:) row:ip.row]];
     if ([self imageIdOf:m] && [_images objectForKey:[self imageIdOf:m]])
         [actions addObject:[self menuButton:@"💾 บันทึกรูป" action:@selector(saveImageTapped:) row:ip.row]];
     if ([m[@"file"] isKindOfClass:NSNumber.class] && [m[@"file"] longLongValue] > 0)
@@ -1006,7 +1075,14 @@ static NSData* ff_jpeg(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
             [actions addObject:ban];
         }
     }
-    UIStackView* menu = [[UIStackView alloc] initWithArrangedSubviews:[@[ pill ] arrayByAddingObjectsFromArray:actions]];
+    // Two beside each other, so that the whole menu fits a phone on its side.
+    NSMutableArray<UIView*>* lines = [NSMutableArray arrayWithObject:pill];
+    for (NSUInteger i = 0; i < actions.count; i += 2) {
+        UIStackView* line = [[UIStackView alloc] initWithArrangedSubviews:[actions subarrayWithRange:NSMakeRange(i, MIN((NSUInteger)2, actions.count - i))]];
+        line.spacing = 8;
+        [lines addObject:line];
+    }
+    UIStackView* menu = [[UIStackView alloc] initWithArrangedSubviews:lines];
     menu.axis = UILayoutConstraintAxisVertical;
     menu.alignment = UIStackViewAlignmentCenter;
     menu.spacing = 8;
@@ -1014,7 +1090,7 @@ static NSData* ff_jpeg(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
     const CGRect cell = [_table convertRect:[_table rectForRowAtIndexPath:ip] toView:self.view];
     CGFloat y = CGRectGetMinY(cell) - size.height - 6;
     if (y < self.view.safeAreaInsets.top + 6) y = CGRectGetMaxY(cell) + 6;
-    y = MIN(y, self.view.bounds.size.height - size.height - 10);
+    y = MAX(6, MIN(y, self.view.bounds.size.height - size.height - 10));
     menu.frame = CGRectMake((self.view.bounds.size.width - size.width) / 2, y, size.width, size.height);
     [backdrop addSubview:menu];
     menu.transform = CGAffineTransformMakeScale(0.6, 0.6);
@@ -1056,6 +1132,7 @@ static NSData* ff_jpeg(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
     NSDictionary* m = [self messageForTag:b.tag];
     [self closeMenu];
     if (!m) return;
+    [self cancelReply];
     _replyTo = m;
     NSString* name = [m[@"name"] isKindOfClass:NSString.class] ? m[@"name"] : @"";
     NSString* text = [m[@"text"] isKindOfClass:NSString.class] && [m[@"text"] length] ? m[@"text"] : @"📷/📎";
@@ -1064,10 +1141,39 @@ static NSData* ff_jpeg(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
     [_field becomeFirstResponder];
 }
 
+- (void)translateTapped:(UIButton*)b
+{
+    NSDictionary* m = [self messageForTag:b.tag];
+    [self closeMenu];
+    if (![m[@"text"] isKindOfClass:NSString.class] || ![m[@"text"] length]) return;
+    [_field resignFirstResponder];
+    const CGRect row = [_table convertRect:[_table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:b.tag inSection:0]] toView:self.view];
+    const CGRect at = CGRectIntersection(row, [_table convertRect:_table.bounds toView:self.view]);
+    const CGRect r = CGRectIsEmpty(at) ? _card.frame : at;
+    dm_chat_translate((__bridge void*)self, [m[@"text"] UTF8String], r.origin.x, r.origin.y, r.size.width, r.size.height);
+}
+
+- (void)editTapped:(UIButton*)b
+{
+    NSDictionary* m = [self messageForTag:b.tag];
+    [self closeMenu];
+    if (!m) return;
+    [self cancelReply];
+    _editing = m;
+    _draft = _field.text;
+    _field.text = m[@"text"];
+    _photo.enabled = _attach.enabled = NO;   // only the words change
+    [_send setTitle:@"บันทึก" forState:UIControlStateNormal];
+    [_replyBar setTitle:[NSString stringWithFormat:@"✏️ แก้ไข: %@", m[@"text"]] forState:UIControlStateNormal];
+    _replyBar.hidden = NO;
+    [_field becomeFirstResponder];
+}
+
 // The bar shows whom the answer goes to: its ✕ end drops the answer, the rest shows that message.
 - (void)replyBarTapped:(UIButton*)bar event:(UIEvent*)event
 {
     UITouch* touch = [event touchesForView:bar].anyObject;
+    if (_editing && touch && [touch locationInView:bar].x <= bar.bounds.size.width - 56) { [self showMessage:[_editing[@"id"] longLongValue]]; return; }
     if (!_replyTo || !touch || [touch locationInView:bar].x > bar.bounds.size.width - 56) { [self cancelReply]; return; }
     [self showMessage:[_replyTo[@"id"] longLongValue]];
 }
@@ -1130,7 +1236,7 @@ static NSData* ff_jpeg(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
             s->_keep = MAX(s->_keep, s->_messages.count + 200);
             [s->_table reloadData];
             [s scrollToMessage:wanted];
-            s->_note.text = @"สุภาพกันนะครับ · กดค้างที่ข้อความเพื่อรีแอ็กหรือก๊อป";
+            s->_note.text = @"สุภาพกันนะครับ · กดค้างที่ข้อความเพื่อรีแอ็ก แปล หรือแก้ไข";
         });
     }] resume];
 }
@@ -1171,6 +1277,12 @@ static NSData* ff_jpeg(UIImage* image, CGFloat maxSide, NSUInteger maxBytes)
 {
     _replyTo = nil;
     _replyBar.hidden = YES;
+    if (!_editing) return;
+    _editing = nil;
+    _field.text = _draft ?: @"";
+    _draft = nil;
+    _photo.enabled = _attach.enabled = YES;
+    [_send setTitle:@"ส่ง" forState:UIControlStateNormal];
 }
 
 - (void)copyTapped:(UIButton*)b
