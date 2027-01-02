@@ -1,0 +1,34 @@
+name: FIFA23 Metal 3 path
+# The project's tests of its drawing layer on a GPU without Metal 4 (iPhone 11). No game files are used here
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['fifa23/metal3/**', '.github/workflows/metal3.yml']
+permissions:
+  contents: read
+concurrency:
+  group: metal3-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        tests:
+          - t_nvn t_readback t_linear_readback t_present_crop t_ub t_vbuf t_geometry
+          - t_reorder_chain t_defer_chain t_zskip t_xv t_mip_extent t_rt_depth_ro t_rt_range_shape t_rt_range_ro t_rt_range
+          - t_pso_pending t_pfv t_view_levels t_view_swizzle t_integer_blend t_primitive_restart t_clear_ds t_upgrade_alias t_stencil_view t_fuse_check
+    steps:
+      - uses: actions/checkout@v4
+      - name: Source
+        run: |
+          grep -m1 'TL_REV:' .github/workflows/fifa23.yml | sed 's/ *: */=/; s/^ *//' >> "$GITHUB_ENV"
+          git clone -q https://github.com/ohxiaoguang/touchline23 "$RUNNER_TEMP/tl"
+      - name: Patch
+        run: |
+          git -C "$RUNNER_TEMP/tl" checkout -q "$TL_REV"
+          SKIP_SHADER_TOOLS=1 bash fifa23/patch_source.sh "$RUNNER_TEMP/tl"
+      - name: Tests
+        run: bash fifa23/metal3/test.sh "$RUNNER_TEMP/tl" "${{ matrix.tests }}"

@@ -6,9 +6,10 @@ import csv, re, struct, sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
-import ea, fonts, t3db
+import ea, fonts, length, t3db
 
 KANIT = Path(__file__).parent / 'kanit'
+NAMES = {'CM_DefaultFirstName': 'คุณ', 'CM_DefaultLastName': 'ผู้จัดการ'}   # the manager's until the player types one: a save keeps 32 bytes of each, ten Thai letters (names/names.h)
 RUN = re.compile('[\u0e01-\u0e5b]{12,}')
 
 
@@ -40,12 +41,17 @@ def translate(rows, thai, thaifont, used):
     out = []
     for h, i, t in rows:
         k = (i or b'').decode()
-        if k in thai:
+        if k in NAMES and k in thai:
+            new = thaifont.spell(NAMES[k]).encode(); assert len(new) < 32, k
+            used.add(k); t = new
+        elif k in thai:
             new = thai[k].replace('\r\n', '\n').strip('\n')
             new = RUN.sub(lambda m: '\u200b'.join(word_tokenize(m[0], engine='newmm')), new)   # Thai has no spaces: where a line may break
             new = thaifont.spell(new)
             if b'\r\n' in (t or b''): new = new.replace('\n', '\r\n') + ('\r\n' if t.endswith(b'\r\n') else '')
-            used.add(k); t = new.encode()
+            new = length.fit(new, t)
+            assert new, f'{k}: too long for the game, shorten the translation (length.py)'
+            used.add(k); t = new
         out.append((h, i, t))
     return out
 

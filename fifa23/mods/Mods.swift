@@ -181,6 +181,18 @@ final class ModStore {
         return names
     }
 
+    /// Mods still packed in the folder itself, put there with the Files app.
+    var dropped: [URL] {
+        ((try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []).filter { $0.pathExtension.lowercased() == "zip" }
+    }
+    /// Unpacks them; each goes once its mod is there. The others still get their turn when one cannot be used.
+    func takeDropped() throws -> [String] {
+        var names: [String] = [], problem: Error?
+        for url in dropped { do { names += try add([url]); try fm.removeItem(at: url) } catch let e { problem = e } }
+        if let problem { throw problem }
+        return names
+    }
+
     private typealias Place = (_ path: String, _ write: (URL) throws -> Void) throws -> Void
 
     private func unzip(_ url: URL, _ place: Place, inner: Bool = false) throws {

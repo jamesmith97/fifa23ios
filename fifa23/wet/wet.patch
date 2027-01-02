@@ -1,0 +1,64 @@
+diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
+index d1707b6..0551b64 100644
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -2995,7 +2995,7 @@ static void shmap_load(void) {
+ }
+ 
+ @interface NvShader : NSObject { @public id<MTLFunction> fn, tf_fn, fn_u, fn_m, geo_fn; uint8_t mask_m;   // fn_u: the integer-output entry point (dmsh_build.py fs_uint), for pipelines whose colour attachments are all unsigned integer (pso_desc); fn_m: the mixed one, its outputs in mask_m unsigned integer
+-    uint16_t tf_stride[4]; uint32_t cb_ext[16], sb_ro; nvn_refl rf; id<MTLArgumentEncoder> ae; NSUInteger arg_len; int stage, range_ro, afr, layer_out; const char *builtin; uint64_t logged; char key[24]; id<MTLBuffer> c1buf; uint64_t c1_gpu; size_t c1off;
++    uint16_t tf_stride[4]; uint32_t cb_ext[16], sb_ro; nvn_refl rf; id<MTLArgumentEncoder> ae; NSUInteger arg_len; int stage, range_ro, afr, layer_out; const char *builtin; uint64_t logged; char key[24]; id<MTLBuffer> c1buf; uint64_t c1_gpu; size_t c1off; float *wet;
+     uint32_t geo_vertices, geo_invocations, geo_output, geo_stride, geo_index_stride;
+     id<MTLComputePipelineState> geo_pso;
+     int gs_loc, lay_loc; char gs_comp, lay_comp;   // a slice-writing geometry shader (no function: the layer comes from input gs_loc.gs_comp) / a vertex shader with layer entry points writing output lay_loc.lay_comp (dmsh_build.py gs_slice, vs_layer_entry); -1 = none
+@@ -3023,6 +3023,10 @@ static void shmap_load(void) {
+ @implementation WarmItem @end
+ static NSMutableDictionary<NSString *, NvShader *> *g_shcache;
+ 
++#include "wet.h"
++static float *wet_shader(NvShader *o) { float *at = wet_place((uint8_t *)o->c1buf.contents + o->c1off, o->rf.c1_len); if (at) MLOG("wet: %.16s takes rain", o->key); return at; }
++static void wet_gate(const uint64_t *r) { static _Atomic int was = -1; int w = (int)(uint32_t)r[3]; if (atomic_exchange(&was, w) != w) MLOG("wet: weather %d", w); wet_weather((unsigned)w, now_ns()); }
++__attribute__((constructor)) static void wet_gates(void) { gate_obs_set(OBS_F23_WEATHER, wet_gate); }
+ static void c1_store(NvShader *o) {
+     size_t len = o->rf.c1_len;
+     NSString *guardKey = [NSString stringWithUTF8String:o->key];
+@@ -3033,7 +3037,7 @@ static void c1_store(NvShader *o) {
+         if (!o->c1buf) { os_unfair_lock_unlock(&g_c1_lock); MDIE("c1 dedicated buffer allocation failed"); }
+         res_add(o->c1buf);
+         memset(o->c1buf.contents, 0, C1_DECL_SIZE); memcpy(o->c1buf.contents, o->rf.c1, len);
+-        g_c1_alloc_bytes += C1_DECL_SIZE; g_c1_data_bytes += len; g_c1_count++; g_c1_exclusive++;
++        g_c1_alloc_bytes += C1_DECL_SIZE; g_c1_data_bytes += len; g_c1_count++; g_c1_exclusive++; o->wet = wet_shader(o);
+         os_unfair_lock_unlock(&g_c1_lock);
+         return;
+     }
+@@ -3056,7 +3060,7 @@ static void c1_store(NvShader *o) {
+     g_c1_count++;
+     o->c1buf = b;
+     o->c1_gpu = b.gpuAddress;
+-    o->c1off = off;
++    o->c1off = off; o->wet = wet_shader(o);
+     os_unfair_lock_unlock(&g_c1_lock);
+ }
+ 
+@@ -4965,6 +4969,7 @@ static int encode_args_(id<MTLCommandEncoder> en, NvShader *sh, int nvn_stage, i
+             else { slots[aid] = dummy_buf_gpu(); USE(dummy_buf(), MTLResourceUsageRead); }
+             if (bl) PD("B %llu st%d sbufu reg%d+%#x addr=%#llx %s", g_stat_pass, nvn_stage, reg, b->off, (unsigned long long)addr, b->rw ? "rw" : "ro");
+         } else if (b->kind == NVN_RB_C1) {      // B: the shader's own constant segment, built when the shader is fetched
++            if (sh->wet) *sh->wet = wet_after(atomic_load_explicit(&g_wet_since, memory_order_relaxed), now_ns());   // players in the rain (wet.h)
+             id<MTLBuffer> cb = sh->c1buf ? sh->c1buf : zero_bank();   // c1 has length 0 (600 of them in the whole library) yet the shader still declares it: reads 0
+             slots[aid] = (sh->c1buf ? sh->c1_gpu : zero_bank_gpu()) + (sh->c1buf ? sh->c1off : 0);
+             USE(cb, MTLResourceUsageRead);
+diff --git a/dm/host/dm.h b/dm/host/dm.h
+index 9fb25f1..93f4cf2 100644
+--- a/dm/host/dm.h
++++ b/dm/host/dm.h
+@@ -80,7 +80,8 @@ enum { OBS_MOVIE_RING_LINK = 19, OBS_MOVIE_RING_UNLINK = 20,   // Metroid Dread
+        OBS_F23_NAMES = 27,                                     // and a career's names, just read from its save (names.h)
+        OBS_F23_FRONT = 41,                                     // a frame without a stadium (wide.h)
+        OBS_F23_SLIDE = 42,                                     // a part of a player near the ground (slide.h)
+-       OBS_MAX = 43 };
++       OBS_F23_WEATHER = 43,                                   // a stadium's light and weather (wet.h)
++       OBS_MAX = 44 };
+ void gate_obs_set(int id, void (*fn)(const uint64_t *regs));
+ int gate_obs_present(int id);
+ uint64_t now_ns(void);

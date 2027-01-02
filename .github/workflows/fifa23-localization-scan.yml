@@ -1,0 +1,142 @@
+name: FIFA23 localization resource survey
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/fifa23-localization-scan.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fifa23-localization-scan
+  cancel-in-progress: false
+jobs:
+  survey:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Checkout Touchline23 extractor
+        uses: actions/checkout@v4
+        with:
+          repository: ohxiaoguang/touchline23
+          ref: 229be41d5270d07da1eca12bf6f1e862840b0d8e
+          path: touchline23
+      - name: Checkout private game-file access helper
+        uses: actions/checkout@v4
+        with:
+          repository: jamesmith97/fifa23ios
+          ref: main
+          path: fifa23ios
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Download owner-provided game files
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "::error::RELEASE_TOKEN is not configured"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/game"
+          gh release download game-files-fifa23 --repo jamesmith97/fifa23build --dir "$RUNNER_TEMP/game" \
+            --pattern 'Fifa23v1.0_part*.bcut' --pattern 'Fifa23v1.0.3.nsp'
+          bash fifa23ios/fifa23/join_parts.sh "$RUNNER_TEMP/game"
+          test -s "$RUNNER_TEMP/game/Fifa23v1.0_partjoined.nsp"
+          test -s "$RUNNER_TEMP/game/Fifa23v1.0.3.nsp"
+          du -h "$RUNNER_TEMP/game/"*
+      - name: Build NSP extractor
+        run: |
+          set -euo pipefail
+          dotnet build touchline23/dm/tools/nx_extract -c Release -o "$RUNNER_TEMP/nx_extract" --nologo
+          test -s "$RUNNER_TEMP/nx_extract/nx_extract"
+      - name: Survey RomFS without extracting copyrighted game data
+        env:
+          KEYS: ${{ secrets.FIFA23_PROD_KEYS }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYS" || { echo "::error::FIFA23_PROD_KEYS is not configured"; exit 1; }
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/prod.keys"' EXIT
+          printf '%s\n' "$KEYS" > "$RUNNER_TEMP/prod.keys"
+          chmod 600 "$RUNNER_TEMP/prod.keys"
+          mkdir -p "$RUNNER_TEMP/survey"
+          "$RUNNER_TEMP/nx_extract/nx_extract" "$RUNNER_TEMP/prod.keys" \
+            "$RUNNER_TEMP/game/Fifa23v1.0_partjoined.nsp" \
+            "$RUNNER_TEMP/game/Fifa23v1.0.3.nsp" \
+            "$RUNNER_TEMP/survey" --manifest | tee "$RUNNER_TEMP/survey/extract.log"
+          test -s "$RUNNER_TEMP/survey/romfs_manifest.tsv"
+          P="$RUNNER_TEMP/survey/romfs_manifest.tsv" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p = Path(os.environ["P"])
+          rows = [x for x in p.read_text(errors="replace").splitlines() if x and not x.startswith("#")]
+          print(f"RomFS manifest: {len(rows)} entries")
+          print("First 32 entries:")
+          for row in rows[:32]: print(row)
+          PY
+      - name: Extract only language and UI resource candidates
+        env:
+          KEYS: ${{ secrets.FIFA23_PROD_KEYS }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/localization/files"
+          python3 - <<'PY'
+          import os, sys, shutil
+          from pathlib import Path
+          sys.path.insert(0, str(Path("touchline23/tools/nxrom").resolve()))
+          from resourcefs import ResourceFS, build_library
+          root = Path(os.environ["RUNNER_TEMP"])
+          game = root / "game"
+          out = root / "localization/files"
+          keys = root / "prod.keys"
+          keys.write_text(os.environ["KEYS"] + "\n")
+          os.chmod(keys, 0o600)
+          lib = build_library(root / "nxrom.dylib")
+          selected = [
+              "data/loc/locale.big",
+              "data0.big", "data0.bh",
+              "itembgs.big", "itembgs.bh",
+              "patch.big", "patch.bh",
+              "memoryfw.ini",
+              "eng_us_2.bh", "fre_fr.bh", "ger_de.bh",
+              "ita_it.bh", "jpn_jp.bh", "spa_es.bh", "spa_mx.bh",
+              "chs_cn.bh", "hun_hu.bh",
+          ]
+          with ResourceFS(lib, base=game/"Fifa23v1.0_partjoined.nsp",
+                          update=game/"Fifa23v1.0.3.nsp", keys=keys,
+                          title=int("01001C8016B4E000",16)) as fs:
+              for name in selected:
+                  try:
+                      entry = fs.stat(name)
+                  except OSError:
+                      print(f"[skip] not present: {name}")
+                      continue
+                  target = out / name.lstrip("/")
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  with fs.open(name, buffering=0) as src, target.open("wb") as dst:
+                      shutil.copyfileobj(src, dst, 1024*1024)
+                  if target.stat().st_size != entry.size:
+                      raise RuntimeError(f"size mismatch: {name}")
+                  print(f"[ok] {name} {entry.size}")
+          if not (out/"data/loc/locale.big").is_file():
+              raise RuntimeError("required locale.big was not extracted")
+          keys.unlink(missing_ok=True)
+          PY
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/localization/files" "$RUNNER_TEMP/fifa23-thai-localization-source.zip"
+          ls -lh "$RUNNER_TEMP/fifa23-thai-localization-source.zip"
+      - name: Upload localization source files
+        uses: actions/upload-artifact@v4
+        with:
+          name: fifa23-thai-localization-source
+          path: ${{ runner.temp }}/fifa23-thai-localization-source.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload localization survey manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: fifa23-romfs-localization-survey
+          path: |
+            ${{ runner.temp }}/survey/romfs_manifest.tsv
+            ${{ runner.temp }}/survey/extract.log
+          if-no-files-found: error
+          retention-days: 7

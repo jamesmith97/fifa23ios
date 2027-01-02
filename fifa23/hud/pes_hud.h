@@ -1,14 +1,18 @@
-// The performance HUD of the owner's PES 2018 app (runtime/ios/app.mm, PESThermalHUD), in place of touchline23's frame-rate counter: frame rate and frame time, the app's memory and what the
+// The performance HUD of the owner's PES 2018 app (runtime/ios/app.mm, PESThermalHUD), in place of touchline23's frame-rate counter: frame rate and frame time, how busy the processor and
+// the graphics chip are (not in that app; asked for on 2 Jan 2027), the app's memory and what the
 // phone has free, battery and clock, temperature. Included by front_ios.m and by the launcher preview.
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #include <mach/mach.h>
 #include <math.h>
+#include <sys/resource.h>
 #define PES_HUD_W 220.0   // its design size; the text and the places below are in these units
-#define PES_HUD_H 86.0
+#define PES_HUD_H 104.0
 @interface PesHud : UIView
 @property (nonatomic, copy) uint64_t (^presented)(void);   // frames put on screen so far
-@property (nonatomic, strong) UILabel *fps, *frameTime, *memory, *avail, *battery, *clock, *heat;
+@property (nonatomic, copy) uint64_t (^gpuBusy)(void);     // nanoseconds the graphics chip has worked for the app so far; nil: not known
+@property (nonatomic) uint64_t cpu0, gpu0;
+@property (nonatomic, strong) UILabel *fps, *frameTime, *cpu, *gpu, *memory, *avail, *battery, *clock, *heat;
 @property (nonatomic, strong) UIView *body, *nub, *fill, *dot;   // the battery's outline, tip and charge; the temperature's dot
 @property (nonatomic, strong) UIImageView *bolt;
 @property (nonatomic, strong) NSDateFormatter *hour;
@@ -16,6 +20,10 @@
 @property (nonatomic) double t0;
 @end
 @implementation PesHud
+static uint64_t pes_hud_cpu(void) {   // nanoseconds of processor time the app has used so far, on all cores together
+    struct rusage u; if (getrusage(RUSAGE_SELF, &u)) return 0;
+    return (uint64_t)(u.ru_utime.tv_sec + u.ru_stime.tv_sec) * 1000000000ull + (uint64_t)(u.ru_utime.tv_usec + u.ru_stime.tv_usec) * 1000ull;
+}
 - (UILabel *)label { UILabel *l = [UILabel new]; l.textColor = UIColor.whiteColor; l.adjustsFontSizeToFitWidth = YES; l.minimumScaleFactor = 0.7; [self addSubview:l]; return l; }
 - (instancetype)initWithFrame:(CGRect)f {
     if (!(self = [super initWithFrame:f])) return nil;
@@ -24,7 +32,7 @@
     self.layer.cornerRadius = 8; self.layer.borderWidth = 0.5; self.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.10].CGColor;
     self.fps = [self label]; self.fps.textAlignment = NSTextAlignmentRight;
     self.frameTime = [self label]; self.frameTime.textColor = [UIColor colorWithWhite:1 alpha:0.62];
-    self.memory = [self label]; self.avail = [self label]; self.battery = [self label]; self.clock = [self label]; self.heat = [self label];
+    self.cpu = [self label]; self.gpu = [self label]; self.memory = [self label]; self.avail = [self label]; self.battery = [self label]; self.clock = [self label]; self.heat = [self label];
     self.dot = [UIView new]; [self addSubview:self.dot];
     UIDevice.currentDevice.batteryMonitoringEnabled = YES;   // the level is not reported without it
     self.body = [UIView new]; self.body.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.85].CGColor; [self addSubview:self.body];
@@ -37,14 +45,21 @@
 }
 // Once a second while it is on screen
 - (void)startCounting:(uint64_t (^)(void))presented {
-    self.presented = presented; self.n0 = presented(); self.t0 = CACurrentMediaTime(); [self showRate:-1];
+    self.presented = presented; self.n0 = presented(); self.t0 = CACurrentMediaTime(); [self showRate:-1]; [self showLoad:-1];
     __weak PesHud *weak = self;
     [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *t) { PesHud *s = weak; if (s) [s tick]; else [t invalidate]; }];
 }
 - (void)tick {
     uint64_t n = self.presented(); double now = CACurrentMediaTime(), dt = now - self.t0;
-    if (dt > 0.2 && dt < 1.5) [self showRate:(n - self.n0) / dt];   // a longer span is the time in the background: no reading
+    if (dt > 0.2 && dt < 1.5) { [self showRate:(n - self.n0) / dt]; [self showLoad:dt]; } else [self showLoad:-1];   // a longer span is the time in the background: no reading
     self.n0 = n; self.t0 = now;
+}
+// CPU: the share of all the phone's cores together that the app uses. GPU: the share of the time in which the graphics chip works for the app. dt < 0: not known yet
+- (void)showLoad:(double)dt {
+    uint64_t c = pes_hud_cpu(), g = self.gpuBusy ? self.gpuBusy() : 0;
+    self.cpu.text = dt > 0 ? [NSString stringWithFormat:@"CPU %.0f%%", MIN(100, (c - self.cpu0) / dt / 1e7 / NSProcessInfo.processInfo.processorCount)] : @"CPU —";
+    self.gpu.text = dt > 0 && self.gpuBusy ? [NSString stringWithFormat:@"GPU %.0f%%", MIN(100, (g - self.gpu0) / dt / 1e7)] : @"GPU —";
+    self.cpu0 = c; self.gpu0 = g;
 }
 - (void)showRate:(double)rate {   // < 0: not known yet
     const double G = 1073741824.0;
@@ -82,14 +97,15 @@
     CGFloat w = self.bounds.size.width, k = MIN(w / PES_HUD_W, self.bounds.size.height / PES_HUD_H), x = 11 * k, half = w * 0.51;
     self.fps.font = [UIFont monospacedDigitSystemFontOfSize:20 * k weight:UIFontWeightBold];
     self.frameTime.font = [UIFont monospacedDigitSystemFontOfSize:15 * k weight:UIFontWeightMedium];
-    for (UILabel *l in @[self.memory, self.avail, self.battery, self.clock, self.heat]) l.font = [UIFont monospacedDigitSystemFontOfSize:12 * k weight:UIFontWeightSemibold];
+    for (UILabel *l in @[self.cpu, self.gpu, self.memory, self.avail, self.battery, self.clock, self.heat]) l.font = [UIFont monospacedDigitSystemFontOfSize:12 * k weight:UIFontWeightSemibold];
     self.fps.frame = CGRectMake(x, 3 * k, w * 0.57 - x, 23 * k); self.frameTime.frame = CGRectMake(w * 0.60, 3 * k, w * 0.36, 23 * k);
-    self.memory.frame = CGRectMake(x, 28 * k, half - x - 2 * k, 19 * k); self.avail.frame = CGRectMake(half, 28 * k, w * 0.45, 19 * k);
-    self.body.frame = CGRectMake(x + 2 * k, 49 * k, 22 * k, 11 * k); self.body.layer.borderWidth = MAX(0.75, k); self.body.layer.cornerRadius = 2 * k;
-    self.nub.frame = CGRectMake(CGRectGetMaxX(self.body.frame), 52.3 * k, 2 * k, 4.4 * k); self.nub.layer.cornerRadius = 0.5 * k;
-    self.battery.frame = CGRectMake(x + 32 * k, 45.5 * k, half - x - 34 * k, 18 * k); self.clock.frame = CGRectMake(half, 45.5 * k, w * 0.45, 18 * k);
-    self.dot.frame = CGRectMake(x + 2 * k, 67 * k, 11 * k, 11 * k); self.dot.layer.cornerRadius = 5.5 * k;
-    self.heat.frame = CGRectMake(x + 23 * k, 63.5 * k, w - x - 34 * k, 18 * k);
+    self.cpu.frame = CGRectMake(x, 27 * k, half - x - 2 * k, 18 * k); self.gpu.frame = CGRectMake(half, 27 * k, w * 0.45, 18 * k);
+    self.memory.frame = CGRectMake(x, 46 * k, half - x - 2 * k, 19 * k); self.avail.frame = CGRectMake(half, 46 * k, w * 0.45, 19 * k);
+    self.body.frame = CGRectMake(x + 2 * k, 67 * k, 22 * k, 11 * k); self.body.layer.borderWidth = MAX(0.75, k); self.body.layer.cornerRadius = 2 * k;
+    self.nub.frame = CGRectMake(CGRectGetMaxX(self.body.frame), 70.3 * k, 2 * k, 4.4 * k); self.nub.layer.cornerRadius = 0.5 * k;
+    self.battery.frame = CGRectMake(x + 32 * k, 63.5 * k, half - x - 34 * k, 18 * k); self.clock.frame = CGRectMake(half, 63.5 * k, w * 0.45, 18 * k);
+    self.dot.frame = CGRectMake(x + 2 * k, 85 * k, 11 * k, 11 * k); self.dot.layer.cornerRadius = 5.5 * k;
+    self.heat.frame = CGRectMake(x + 23 * k, 81.5 * k, w - x - 34 * k, 18 * k);
     [self placeFill];
 }
 @end
