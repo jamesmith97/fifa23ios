@@ -1,0 +1,101 @@
+diff --git a/dm/gfx/nvn/hle_nvn.c b/dm/gfx/nvn/hle_nvn.c
+index 8843ec6..5b0bd64 100644
+--- a/dm/gfx/nvn/hle_nvn.c
++++ b/dm/gfx/nvn/hle_nvn.c
+@@ -1540,8 +1540,11 @@ static _Atomic int g_fs_k;   // the hold presentation follows (0 = not decided y
+ static _Atomic int g_f60_up;   // 1: the game's interval 2 is presented at 1
+ static _Atomic int g_heat_low;   // 1: the phone is hot and the load is lowered (front_ios.m heat_tick)
+ void nvn_set_heat(int low) { atomic_store(&g_heat_low, low); }
+-static _Atomic int g_play_n, g_play_late;   // frames of scenes the game runs at 60 since the last nvn_play_late, and those of them that did not fit
+-void nvn_play_late(int *frames, int *late) { *frames = atomic_exchange(&g_play_n, 0); *late = atomic_exchange(&g_play_late, 0); }
++static _Atomic uint64_t g_play_us; static _Atomic int g_play_n, g_play_late;   // frames of scenes the game runs at 60 since the last nvn_play_late, and those of them that did not fit
++void nvn_play_late(int *frames, int *late) {
++    int n = *frames = atomic_exchange(&g_play_n, 0), l = atomic_exchange(&g_play_late, 0); uint64_t us = atomic_exchange(&g_play_us, 0);
++    *late = n && us / n > 16900 ? l : 0;   // on average over 16.9 ms: at a steady 60, a frame that comes late is made up for by the next
++}
+ static int f60_want(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_FPS_TARGET"); v = !fps_step_cap() && e && !strcmp(e, "60"); if (v) LOG("[nvn] scenes the game holds at 30 fps run at 60 while the GPU has time (DM_FPS_TARGET=60)"); } return v; }
+ #include "nvn_f60.h"
+ #include "framegen_room.h"
+@@ -1549,7 +1552,7 @@ void mtl_framegen_room(int room);   // framegen.h
+ static void f60_frame(int itv, double gpu, double frame) {   // the present thread, once a frame: the interval the game asks for, the last GPU time known and this frame's length in ms
+     static f60_t st; static fgr_t room;
+     int was = st.up, up = f60_want() ? f60_step(&st, atomic_load(&g_heat_low) ? 1 : itv, gpu, frame) : 0;   // hot: left at the 30 the game asks for
+-    if (itv <= 1 && frame > 0) { atomic_fetch_add(&g_play_n, 1); if (frame > 18.2) atomic_fetch_add(&g_play_late, 1); }
++    if (itv <= 1 && frame > 0) { atomic_fetch_add(&g_play_n, 1); atomic_fetch_add(&g_play_us, (uint64_t)(frame * 1000)); if (frame > 16.95) atomic_fetch_add(&g_play_late, 1); }   // on time it is 16.67; a warm phone ran at 17 to 18.2 for minutes, which is a picture shown twice several times a second
+     mtl_framegen_room(fgr_step(&room, itv, up, f60_want(), gpu) && dm_thermal_now() < 3);   // 3: iOS is about to slow everything down
+     if (!f60_want()) return;
+     atomic_store(&g_f60_up, up);
+diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
+index 0551b64..acf8fad 100644
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -1229,6 +1229,8 @@ static void gpu_tag_begin(uint64_t f) {
+ // For the performance HUD: how long the GPU has worked for the app so far. Command buffers run on top of each other, and a stretch of time counts once
+ static _Atomic uint64_t g_busy_ns;
+ uint64_t mtl_gpu_busy_ns(void) { return atomic_load(&g_busy_ns); }
++static _Atomic uint64_t g_way_ns, g_way_n;   // the display command buffers: scaling, the picture settings
++double mtl_present_gpu_ms(void) { uint64_t n = atomic_exchange(&g_way_n, 0), t = atomic_exchange(&g_way_ns, 0); return n ? t / 1e6 / n : 0; }   // a frame, since the last call
+ static void gpu_busy(double g0, double g1) {
+     static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; static double upto;
+     if (!(g0 > 0 && g1 > g0)) return;
+@@ -8603,6 +8605,7 @@ static fx_state g_fx_present;   // only the present thread encodes or replaces t
+ static id<MTL4Compiler> g_fx_comp;
+ static int g_fx_mode = -1;   // 1 = metalfx, 0 = off
+ static _Atomic int g_fx_want = -1;   // the player's switch while the game runs; -1: DM_PRESENT_UPSCALE
++static _Atomic int g_fx_hot; void mtl_set_upscale_hot(int off) { g_fx_hot = off; }   // the phone is hot and late: the present pass scales by itself (front_ios.m heat_tick)
+ void mtl_set_upscale(int on) { g_fx_want = on; }   // the present thread looks at the next frame
+ static int fx_mode(void) {
+     static int seen = -1; int want = g_fx_want; if (g_fx_mode >= 0 && seen == want) return g_fx_mode;
+@@ -8625,7 +8628,7 @@ static int fx_wanted(MTLViewport vp, NSUInteger cw, NSUInteger ch) {
+ // remake_wait: fx is the present thread's, whose textures presents still on the GPU may read: a new scaler waits for them and for FX_REMAKE_PRESENTS presents since the last
+ static id<MTLTexture> fx_encode(fx_state *fx, id<MTL4CommandBuffer> cb, id<MTLTexture> raw, const NSUInteger r[4], MTLViewport vp, MTLPixelFormat out_pf, int remake_wait) {
+     NSUInteger cw = r[2], ch = r[3], ow = (NSUInteger)vp.width, oh = (NSUInteger)vp.height;
+-    if (fx_mode() != 1 || !fx_wanted(vp, cw, ch)) return nil;
++    if (fx_mode() != 1 || g_fx_hot || !fx_wanted(vp, cw, ch)) return nil;
+     if (!fx->sc || fx->in.width != cw || fx->in.height != ch || fx->in.pixelFormat != raw.pixelFormat || fx->out.width != ow || fx->out.height != oh || fx->out.pixelFormat != out_pf) {
+         NSUInteger key[6] = {cw, ch, raw.pixelFormat, ow, oh, out_pf};
+         if (!memcmp(key, fx->refused, sizeof key)) return nil;
+@@ -8796,7 +8799,8 @@ static int present_now(const tex_t *t, double period, uint64_t frame, uint64_t t
+     MTL4CommitOptions *o = m4_options();
+     [o addFeedbackHandler:^(id<MTL4CommitFeedback> f) {
+         if (f.error) MLOG("[RED] display command buffer error: %s", f.error.description.UTF8String);
+-        else gpu_busy(f.GPUStartTime, f.GPUEndTime);   // the HUD's share of the GPU counts the picture's way to the screen too
++        else if (f.GPUEndTime > f.GPUStartTime && f.GPUStartTime > 0) { atomic_fetch_add(&g_way_ns, (uint64_t)((f.GPUEndTime - f.GPUStartTime) * 1e9)); atomic_fetch_add(&g_way_n, 1); }
++        if (!f.error) gpu_busy(f.GPUStartTime, f.GPUEndTime);   // the HUD's share of the GPU counts the picture's way to the screen too
+         if (!f.error && is_made && f.GPUEndTime > f.GPUStartTime) { atomic_fetch_add(&g_mf_us, (uint64_t)((f.GPUEndTime - f.GPUStartTime) * 1e6)); atomic_fetch_add(&g_mf_us_n, 1); }
+         pthread_mutex_lock(&g_pq_mu); if (ticket > g_pq_done) g_pq_done = ticket; g_pq_inflight--; pthread_cond_broadcast(&g_pq_cv); pthread_mutex_unlock(&g_pq_mu);
+     }];
+diff --git a/dm/ios/Sources/front_ios.m b/dm/ios/Sources/front_ios.m
+index 11f7783..250b880 100644
+--- a/dm/ios/Sources/front_ios.m
++++ b/dm/ios/Sources/front_ios.m
+@@ -20,6 +20,8 @@ int front_ios_boot_ok(void);
+ UIView *dm_game_settings(void *view_controller);
+ int dm_gamepad_setting(const char *env, int on);
+ void mtl_set_upscale(int on);
++void mtl_set_upscale_hot(int off);
++double mtl_present_gpu_ms(void);
+ void mtl_set_crowd(int level);
+ void mtl_set_shadow(int level);
+ void mtl_set_shadow_hot(int on);
+@@ -141,14 +143,15 @@ static void heat_tick(void) {   // main thread
+     uint64_t now = now_ns(); double dt = last ? (now - last) / 1e9 : 0; last = now; if (dt > 10) dt = 10;   // time in the background is not counted in full
+     int heat = dm_thermal_now(), n, slow; nvn_play_late(&n, &slow);
+     int late = n >= 100 && slow * 3 >= n;   // a third of five seconds' frames. Loading, and scenes the game holds at 30, do not count
+-    static uint64_t busy; uint64_t b = mtl_gpu_busy_ns(); static int said;
+-    if (heat >= 2 && late && dt > 0 && said++ % 6 == 0) LOG("front end: hot (%d) and late: %d of %d frames in %.1f s, GPU busy %.0f%%, load %d", heat, slow, n, dt, (b - busy) / dt / 1e7, was);
++    static uint64_t busy; uint64_t b = mtl_gpu_busy_ns(); static int said; double way = mtl_present_gpu_ms();
++    if (heat >= 1 && late && dt > 0 && said++ % 3 == 0) LOG("front end: hot (%d) and late: %d of %d frames in %.1f s, GPU busy %.0f%%, the way to the screen %.2f ms of it a frame, step %d", heat, slow, n, dt, (b - busy) / dt / 1e7, way, was);
+     busy = b;
+     int low = heat_step(&s, g_heat_on, heat, at, late, dt);
+     if (low == was) return;
+-    int first = !was; was = low; LOG("front end: load %s (thermal state %d)", low == 2 ? "lowered further: no shadows of players on themselves" : low ? "lowered: 720p, 30 fps scenes stay at 30" : "back as set", heat);
+-    mtl_set_shadow_hot(low == 2);
+-    if (low && !first) return;
++    static const char *const what[] = {"back as set", "step 1: no MetalFX scaler", "step 2: 720p, 30 fps scenes stay at 30", "step 3: no shadows of players on themselves"};
++    int before = was; was = low; LOG("front end: load %s (thermal state %d; the way to the screen took %.2f ms of GPU a frame)", what[low], heat, way);
++    mtl_set_upscale_hot(low == 1); mtl_set_shadow_hot(low == 3);
++    if ((before >= 2) == (low >= 2)) return;
+     if (low) mode = dm_opmode();
+     dm_set_opmode(low ? 0 : mode); mtl_set_heat(low != 0); nvn_set_heat(low != 0);
+ }

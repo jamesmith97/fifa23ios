@@ -19,6 +19,10 @@ grep -q Sources/ReportBody.swift dm/ios/tools/compile_check.py
 cp "$here"/access/{License,Updates}.swift dm/ios/Sources/
 sed -i.bak "s#f'{ios}/Sources/Report.swift'#f'{ios}/Sources/License.swift', f'{ios}/Sources/Updates.swift', &#" dm/ios/tools/compile_check.py
 grep -q Sources/License.swift dm/ios/tools/compile_check.py
+# The players' chat, one room with the PES 2018 app
+cp "$here"/chat/{Chat.m,Translate.swift} dm/ios/Sources/
+sed -i.bak "s#f'{ios}/Sources/Report.swift'#f'{ios}/Sources/Translate.swift', &#" dm/ios/tools/compile_check.py
+grep -q Sources/Translate.swift dm/ios/tools/compile_check.py
 # iPhones before the A17 Pro have no BC textures: convert them on the GPU as they are uploaded
 cp "$here"/bc/bcx_gpu.[hm] dm/gfx/tex/
 python3 "$here/bc/embed.py" dm/gfx/tex/bcx_msl.inc "$here"/bc/bcx_tables.h "$here"/bc/bcx_core.h "$here"/bc/bcx_kernel.metal
@@ -43,7 +47,7 @@ grep -q 'keys.txt' dm/apple/ResourceDiscovery.swift
 cp "$here/hud/pes_hud.h" dm/ios/Sources/
 git apply "$here/hud/hud.patch"
 # The player's picture settings, and the settings that change while the game runs (the gear)
-cp "$here/picture/pes_picture.h" dm/gfx/nvn/
+cp "$here/picture/pes_picture.h" "$here/picture/pes_extra.h" "$here/picture/pes_extra_msl.h" dm/gfx/nvn/
 git apply "$here/picture/picture.patch"
 # The settings' shader is the one that draws the picture on the screen (up to build 28 it stood in td_dump, and colours and sharpness did nothing)
 sed -n '/^static void present_pipeline(MTLPixelFormat format) {/,/^}/p' dm/gfx/nvn/nvn_mtl.m | grep -q 'src_msl = PIC_MSL;'
@@ -60,8 +64,63 @@ git apply "$here/tv/tv.patch"
 # Less load while the phone is hot
 cp "$here/heat/heat.h" dm/ios/Sources/
 git apply "$here/heat/heat.patch"
+# and the menus stay the same size when it does
+cp "$here/heat/patches.py" dm/games/01001C8016B4E000/
+# The locks of the game's own program, made to hold on an iPhone's processor (a match closed itself: one block of memory given out twice)
+cp "$here/locks/fifa_locks.py" dm/tools/
+python3 - <<'PY'
+p = 'dm/tools/patch_nso.py'; s = open(p).read()
+after = "    IMG[off:off + len(nb)] = nb\n"
+assert s.count(after) == 1
+s = s.replace(after, after + """if BUILD_ID == '4b713267a882da35b4789a5e45823ac4':
+    from fifa_locks import acquire
+    n_acquire = acquire(IMG, TEXT_END); print(f'locks: {n_acquire} ldxr made ldaxr'); assert n_acquire > 10000
+""")
+open(p, 'w').write(s)
+PY
+# Cheaper notes of what a submission writes, and where the submit thread spends its time in the log
+cp "$here"/submit/{pages,where}.h dm/gfx/nvn/
+git apply "$here/submit/submit.patch"
+# Fewer spectators, in place of the made frames (off since build 41: ToTo prefers the game's own 30 in those scenes)
+cp "$here/crowd/crowd.h" dm/gfx/nvn/
+git apply "$here/crowd/crowd.patch"
+# The picture over the whole screen, with the match in its own shape
+cp "$here/wide/wide.h" dm/gfx/nvn/
+git apply "$here/wide/wide.patch"
+# The whole screen is where the setting starts (ToTo, build 52), once also for who has an older choice: up to build 51 the start was "fit", and the launcher had saved it for everybody
+sed -i.bak 's/^        self.defaults = defaults$/&\
+        if !defaults.bool(forKey: "picture.whole") { defaults.set(true, forKey: "picture.whole"); defaults.removeObject(forKey: "launcher.DM_PICTURE_FIT") }/' dm/apple/LauncherSettings.swift
+grep -q '"picture.whole"' dm/apple/LauncherSettings.swift
+# Names in a career's save, cut in the middle of a Thai letter
+cp "$here/names/names.h" dm/gfx/nvn/
+git apply "$here/names/names.patch"
+# Torn grass where a player slides
+cp "$here/slide/slide.h" dm/gfx/nvn/
+git apply "$here/slide/slide.patch"
+# How busy the graphics chip is, for the performance HUD
+git apply "$here/hud/load.patch"
+# The shadows setting, and less load on a hot phone only when its frames come late
+cp "$here/shadow/shadow.h" dm/gfx/nvn/
+git apply "$here/shadow/shadow.patch"
+# Players wet in the rain: water in the shaders that draw them, which makes this a shader library of its own version
+cp "$here/wet/wet.h" dm/gfx/nvn/
+git apply "$here/wet/wet.patch"
+python3 "$here/wet/wet.py" dm/gfx/tools/dmsh_build.py
+# The shadow under players, in the shaders that draw and use it
+python3 "$here/shadow/ground.py" dm/gfx/tools/dmsh_build.py
+python3 dm/gfx/tools/dmsh_chain.py --header
+# The right stick on the screen goes back to its place when the finger leaves it
+git apply "$here/pad/stick.patch"
+# Smooth play on a warm phone: a frame that is late by a millisecond counts too, and the picture's way to the screen is made cheaper before the game goes to 720p
+git apply "$here/heat/smooth.patch"
+# Smooth edges and a glow round bright things, each a switch; they go before the game does when the phone is hot and late
+git apply "$here/picture/extra.patch"
+# The load of a hot phone is lowered again for everybody, once: up to build 59 it gave up the picture even where the phone kept up, and was turned off for it
+sed -i.bak 's/^        self.defaults = defaults$/&\
+        if !defaults.bool(forKey: "heat.late") { defaults.set(true, forKey: "heat.late"); defaults.removeObject(forKey: "launcher.DM_HEAT") }/' dm/apple/LauncherSettings.swift
+grep -q '"heat.late"' dm/apple/LauncherSettings.swift
 sed -i.bak 's/^        UIStatusBarHidden: true$/&\
-        NSPhotoLibraryAddUsageDescription: "บันทึกรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
+        NSPhotoLibraryAddUsageDescription: "บันทึกรูปจากแชทหรือรูป QR สนับสนุนผู้พัฒนาลงในอัลบั้ม"/' dm/ios/project.yml
 grep -q NSPhotoLibraryAddUsageDescription dm/ios/project.yml
 # The A18 target lets the compiler use instructions that an M1 iPad does not have (nxnative saw SIGILL); the A13 (iPhone 11) is the oldest chip supported
 sed -i.bak 's/-mcpu=apple-a18/-mcpu=apple-a13/' dm/ios/project.yml dm/ios/tools/compile_check.py

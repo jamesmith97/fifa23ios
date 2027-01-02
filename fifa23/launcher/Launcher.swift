@@ -201,7 +201,17 @@ private let supportQR = URL(string: "https://github.com/jamesmith97/pes2018-ios/
 private let padLabels = Setting(env: "DM_PAD_LABELS", kind: "toggle", label: "Thai button names", note: "", def: "1",
                                 options: nil, min: nil, max: nil, step: nil, section: "Controls")
 
+/// The chat button over the running game (fifa23/chat).
+private let chatButton = Setting(env: "DM_CHAT", kind: "toggle", label: "Chat button in game", note: "", def: "1",
+                                 options: nil, min: nil, max: nil, step: nil, section: "Game")
+
+@_silgen_name("dm_chat_start") private func chatStart()
+@_silgen_name("dm_chat_show") private func chatShow(_ playing: Int32)
+@_silgen_name("dm_chat_bubble") private func chatBubble() -> UnsafeMutableRawPointer
+@_silgen_name("dm_chat_place") private func chatPlace()
+
 private let settingNames: [String: String] = [
+    "DM_CHAT": "ปุ่มแชทขณะเล่น",
     "DM_FPS_TARGET": "อัตราเฟรม", "DM_RENDER_SCALE": "ความละเอียดภาพ", "DM_OPMODE": "โหมดเครื่อง",
     "DM_PRESENT_UPSCALE": "เพิ่มความคมภาพ", "DM_LANG": "ภาษาในเกม", "DM_PICTURE_FIT": "ขนาดภาพ",
     "DM_HUD": "แสดง HUD ขณะเล่น", "DM_TOUCH_HAPTICS": "สั่นเมื่อแตะปุ่ม", "DM_RUMBLE": "สั่นตามเกม",
@@ -210,15 +220,16 @@ private let settingNames: [String: String] = [
     "DM_TOUCH_CONTROLS": "แสดงปุ่มบนจอ", "DM_RIGHT_STICK_VISIBLE": "แสดงสติ๊กขวาในโหมด 3D",
     "DM_PAD_LABELS": "คำแปลไทยบนปุ่ม",
     "DM_PIC_LOOK": "โทนภาพ", "DM_PIC_BRIGHT": "ความสว่าง", "DM_PIC_CONTRAST": "คอนทราสต์", "DM_PIC_COLOUR": "ความสดของสี",
-    "DM_PIC_WARM": "โทนเย็น/อุ่น", "DM_PIC_SHARP": "ความคม", "DM_ANISO": "ความชัดพื้นสนามไกล ๆ", "DM_GEAR": "ปุ่มฟันเฟืองขณะเล่น",
-    "DM_TV": "เมื่อต่อทีวี", "DM_FRAMEGEN": "เสริมเฟรมในรีเพลย์/คัตซีนให้ลื่น",
-    "DM_HEAT": "ลดภาระเองเมื่อเครื่องร้อน",
+    "DM_PIC_WARM": "โทนเย็น/อุ่น", "DM_PIC_SHARP": "ความคม", "DM_PIC_AA": "ลบรอยหยักตามขอบ", "DM_PIC_GLOW": "แสงฟุ้งขณะแข่ง", "DM_ANISO": "ความชัดพื้นสนามไกล ๆ", "DM_GEAR": "ปุ่มฟันเฟืองขณะเล่น",
+    "DM_TV": "เมื่อต่อทีวี",
+    "DM_HEAT": "ลดภาระเองเมื่อร้อนจนกระตุก", "DM_CROWD": "จำนวนคนดูในสนาม", "DM_SHADOW": "เงา",
 ]
 private let optionNames: [String: String] = [
     "Mirror": "สะท้อนจอ", "Smooth": "ลื่น", "Low lag": "หน่วงต่ำ",
     "Game default": "ตามเกม", "30 fps": "30", "60 fps": "60", "Docked": "ต่อทีวี", "Handheld": "พกพา",
-    "Standard": "ปกติ", "Fit": "เห็นครบ", "Fill": "ซูมตัดขอบ", "Stretch": "ยืดเต็มจอ",
-    "Natural": "ธรรมชาติ", "Vivid": "สดใส", "Extra vivid": "สดจัด", "Custom": "กำหนดเอง",
+    "Standard": "ปกติ", "Fit": "พอดีจอ", "Full screen": "เต็มจอ",
+    "Natural": "ธรรมชาติ", "Vivid": "สดใส", "Extra vivid": "สดจัด", "Broadcast": "ถ่ายทอดสด", "Cinema": "ภาพยนตร์", "Soft": "อ่อน", "Strong": "ชัด", "Custom": "กำหนดเอง",
+    "Off": "ปิด", "Few": "น้อย", "Half": "ครึ่งนึง", "On the ground": "เฉพาะบนพื้น", "Full": "เต็ม",
 ]
 /// Read once, when the game starts. The rest change in the running game (front_ios.m dm_setting_live).
 private let restartSettings: Set<String> = ["DM_FPS_TARGET", "DM_RENDER_SCALE", "DM_OPMODE", "DM_LANG", "DM_ANISO", "DM_FPS_HOLD", "DM_METAL_HUD", "DM_PAD_LABELS"]
@@ -235,7 +246,7 @@ private extension LauncherModel {
     var groups: [SettingGroup] {
         var out = ["Picture", "Game", "Controls", "Performance"].map { SettingGroup(id: $0, rows: []) }
         for s in settings where shown(s) {
-            let picture = s.env.hasPrefix("DM_PIC") || ["DM_PRESENT_UPSCALE", "DM_ANISO", "DM_FRAMEGEN", "DM_TV"].contains(s.env)
+            let picture = s.env.hasPrefix("DM_PIC") || ["DM_PRESENT_UPSCALE", "DM_ANISO", "DM_TV"].contains(s.env)
             out[picture ? 0 : out.firstIndex { $0.id == (s.section ?? "Controls") } ?? 1].rows.append(s)
         }
         return out.filter { !$0.rows.isEmpty }
@@ -493,6 +504,15 @@ private struct MemoryAllowance {
         return list["com.apple.developer.kernel.increased-memory-limit"] as? Bool == true
     }()
 }
+/// The free disk space when it is too little, else nil. On a phone whose limit is under one and a half times the game's 3.2 GB pool, part of the game's memory is in files (guest_file.h, GF_START_FREE);
+/// without room for them iOS ends the app while a match loads.
+private func lowDisk(_ memory: MemoryAllowance) -> Double? {
+    if let test = ProcessInfo.processInfo.environment["PREVIEW_DISK"].flatMap(Double.init) { return test * 1_073_741_824 }
+    var fs = statfs()
+    guard memory.limit - memory.used < 4.8 * 1_073_741_824, statfs(NSHomeDirectory(), &fs) == 0 else { return nil }
+    let free = Double(fs.f_bavail) * Double(fs.f_bsize)
+    return free < 2.5 * 1_073_741_824 ? free : nil
+}
 private func gigabytes(_ bytes: Double) -> String { String(format: "%.1f GB", bytes / 1_073_741_824) }
 
 private struct LauncherView: View {
@@ -507,9 +527,13 @@ private struct LauncherView: View {
     @StateObject private var gate = KeyGate()
     @StateObject private var update = UpdateModel()
     @State private var code = ""
+    @State private var warningDisk = false
+    @State private var tooFull = 0.0
+    @State private var typing = false   // the alert for a key code
     @State private var removingKey = false
     @State private var pickingModFolder = false
     @State private var deleting: String?
+    @State private var unread = 0   // chat messages since the page was last open
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var ready: Bool { resources.external ? resources.ready : bundledProblem == nil }
@@ -545,13 +569,22 @@ private struct LauncherView: View {
             }
         }
         .background { ground.ignoresSafeArea() }
+        .alert("ใส่โค้ดคีย์", isPresented: $typing) {
+            TextField("FIFA23-…", text: $code).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit(takeCode)
+            Button("ใส่คีย์", action: takeCode)
+            Button("ยกเลิก", role: .cancel) { code = "" }
+        }
         .foregroundStyle(Look.text)
         .environment(\.locale, Locale(identifier: "th"))
         .preferredColorScheme(.dark)
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("FFChatUnread"))) { unread = $0.object as? Int ?? 0 }
         .task {
+            chatStart()
             if resources.external { resources.rescan() }
             fputs("launcher: memory: \(memory.raised ? "raised" : "not raised"), limit \(gigabytes(memory.limit)) of \(gigabytes(Double(ProcessInfo.processInfo.physicalMemory)))\n", stderr)
             mods.takeDropped()
+            if ProcessInfo.processInfo.environment["PREVIEW_TYPING"] == "1" { typing = true }
+            if ProcessInfo.processInfo.environment["PREVIEW_DISK"] != nil, let free = lowDisk(memory) { tooFull = free; warningDisk = true }
             update.look { if page == .play { withAnimation(.easeOut(duration: 0.18)) { page = .update } } }
             while !Task.isCancelled {
                 memory = MemoryAllowance()
@@ -560,6 +593,9 @@ private struct LauncherView: View {
         }
     }
 
+    private func start() {
+        gate.check({ if resources.external { resources.verify(play) } else { play() } }, refused: { withAnimation(.easeOut(duration: 0.18)) { page = .key } })
+    }
     private func show(_ next: Page) { withAnimation(.easeOut(duration: 0.18)) { page = page == next ? .play : next } }
 
     // MARK: background
@@ -612,7 +648,8 @@ private struct LauncherView: View {
             }.font(.system(size: phone ? 16 : 20)).lineLimit(1).minimumScaleFactor(0.8)
             Button {
                 if !ready { withAnimation(.easeOut(duration: 0.18)) { page = .files } }
-                else { gate.check({ if resources.external { resources.verify(play) } else { play() } }, refused: { withAnimation(.easeOut(duration: 0.18)) { page = .key } }) }
+                else if let free = lowDisk(memory) { tooFull = free; warningDisk = true }
+                else { start() }
             } label: {
                 HStack(spacing: 12) {
                     if resources.busy || gate.busy { ProgressView().tint(Look.navy) } else if ready { Image(systemName: "play.fill") }
@@ -624,6 +661,10 @@ private struct LauncherView: View {
                 .shadow(color: Look.navy.opacity(0.5), radius: 20, y: 12)
             }
             .buttonStyle(.plain).disabled(resources.busy || mods.busy || gate.busy)
+            .alert("พื้นที่ว่างในเครื่องไม่พอ", isPresented: $warningDisk) {
+                Button("ยกเลิก", role: .cancel) {}
+                Button("เล่นต่อ") { start() }
+            } message: { Text("เหลือ \(gigabytes(tooFull)) เกมอาจเด้งตอนโหลดแมตช์ ลบไฟล์ในเครื่องให้ว่างอย่างน้อย 3 GB แล้วเปิดแอปใหม่") }
             HStack(spacing: 10) {
                 Button { show(.donate) } label: { pill("สนับสนุน", "heart", phone) }.buttonStyle(.plain)
                 Link(destination: contactPage) { pill("ติดต่อสอบถาม", "message", phone) }.buttonStyle(.plain)
@@ -632,6 +673,8 @@ private struct LauncherView: View {
             HStack(spacing: 10) {
                 Button { show(.update); update.look() } label: { pill(update.state == .new ? "มีอัปเดตใหม่" : "อัปเดต", update.state == .new ? "arrow.down.circle.fill" : "arrow.down.circle", phone, lit: update.state == .new) }.buttonStyle(.plain)
                 Button { show(.key) } label: { pill("คีย์", gate.key == nil ? "key" : "key.fill", phone) }.buttonStyle(.plain).accessibilityHint(gate.key == nil ? "ยังไม่มีคีย์" : "มีคีย์แล้ว")
+                Button { chatShow(0) } label: { pill(unread > 99 ? "แชท 99+" : unread > 0 ? "แชท \(unread)" : "แชท", "bubble.left.and.bubble.right.fill", phone, lit: unread > 0) }.buttonStyle(.plain)
+                    .accessibilityHint(unread > 0 ? "มี \(unread) ข้อความใหม่" : "คุยกับผู้เล่น FIFA 23 และ PES 2018")
                 Button { show(.about) } label: {
                     Text("by JPCPhone").font(.footnote).foregroundStyle(Look.dim).frame(minHeight: 44).contentShape(.rect)
                 }.buttonStyle(.plain)
@@ -777,14 +820,11 @@ private struct LauncherView: View {
         }
         if !gate.problem.isEmpty { Text(gate.problem).font(.subheadline.weight(.medium)).foregroundStyle(Look.pink) }
         if gate.key == nil { Text("วางโค้ดที่ขึ้นต้นด้วย FIFA23- ที่ได้รับจาก JPCPhone").font(.subheadline).foregroundStyle(Look.soft) }
-        HStack(spacing: 10) {
-            TextField("FIFA23-…", text: $code).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done).onSubmit(takeCode)
-                .padding(.horizontal, 16).frame(minHeight: 46).background(Color.white.opacity(0.12), in: .capsule).accessibilityLabel("โค้ดคีย์")
-            Button(action: takeCode) {
-                Text("ใส่คีย์").font(.body.weight(.semibold)).foregroundStyle(Look.navy).lineLimit(1).fixedSize()
-                    .padding(.horizontal, 20).frame(minHeight: 46).background(Look.mint, in: .capsule).contentShape(.capsule)
-            }.buttonStyle(.plain).disabled(code.isEmpty).opacity(code.isEmpty ? 0.45 : 1)
-        }
+        // The typing itself is in an alert: a field in the panel would be under a phone's keyboard, and one in ViewThatFits is made anew, and loses the keyboard, each time the room changes
+        Button { typing = true } label: {
+            Label("แตะเพื่อพิมพ์โค้ด FIFA23-…", systemImage: "keyboard").foregroundStyle(Look.soft).lineLimit(1).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                .padding(.horizontal, 16).background(Color.white.opacity(0.12), in: .capsule).contentShape(.capsule)
+        }.buttonStyle(.plain)
         HStack(spacing: 10) {
             PasteButton(payloadType: String.self) { words in if let word = words.first { DispatchQueue.main.async { code = word; takeCode() } } }.labelStyle(.titleAndIcon).buttonBorderShape(.capsule).tint(Color.white.opacity(0.25))
             smallButton("เลือกไฟล์คีย์", "folder") {
@@ -798,7 +838,7 @@ private struct LauncherView: View {
         .confirmationDialog("ลบคีย์ออกจากเครื่องนี้", isPresented: $removingKey, titleVisibility: .visible) { Button("ลบคีย์", role: .destructive) { gate.remove() } }
         Text("แอปตรวจคีย์กับเซิร์ฟเวอร์ตอนกดเล่นเกม จึงต้องต่ออินเทอร์เน็ต คีย์ที่ไม่มีวันหมดอายุเล่นแบบไม่มีเน็ตได้ 7 วันหลังตรวจครั้งล่าสุด").font(.footnote).foregroundStyle(Look.soft)
     }
-    private func takeCode() { let word = code; gate.take { try License(pasted: word) }; if gate.problem.isEmpty { code = "" } }
+    private func takeCode() { let word = code; if word.isEmpty { return }; gate.take { try License(pasted: word) }; if gate.problem.isEmpty { code = "" } }
 
     @ViewBuilder private func updatePage(_ phone: Bool) -> some View {
         heading(update.state == .new ? "มีอัปเดตใหม่" : "อัปเดต", phone)
@@ -1044,7 +1084,7 @@ extension ResourceRole: CaseIterable {
 private func settingsHere() -> [Setting]? {
     guard let url = Bundle.main.resourceURL?.appendingPathComponent("dm/launcher.json"), let data = try? Data(contentsOf: url) else { return nil }
     guard let file = try? JSONDecoder().decode(SettingsFile.self, from: data), !file.settings.isEmpty else { fputs("[RED] launcher: dm/launcher.json cannot be read; starting the game\n", stderr); return nil }
-    return file.settings.map(Thai.offer) + [padLabels]
+    return file.settings.map(Thai.offer) + [chatButton, padLabels]
 }
 
 // MARK: - The gear in the game
@@ -1105,9 +1145,10 @@ private struct GamePanel: View {
     private func resetPicture() { for s in m.settings where s.env.hasPrefix("DM_PIC_") { m.set(s, s.def) } }
 }
 
-/// Lies over the pad: only the gear and the open panel take touches, so the game can be played beside them.
+/// Lies over the pad: only the gear, the chat button and the open panel take touches, so the game can be played beside them.
 private final class GearView: UIView {
     private let gear = UIButton(type: .custom)
+    private let chat = Unmanaged<UIView>.fromOpaque(chatBubble()).takeUnretainedValue()
     private let model: LauncherModel
     private weak var parent: UIViewController?
     private var panel: UIHostingController<GamePanel>?
@@ -1122,6 +1163,8 @@ private final class GearView: UIView {
         gear.tintColor = .white; gear.backgroundColor = UIColor(white: 0, alpha: 0.35); gear.alpha = 0.7; gear.accessibilityLabel = "ตั้งค่า"
         gear.addTarget(self, action: #selector(toggle), for: .touchUpInside)
         addSubview(gear)
+        chat.isHidden = model.values["DM_CHAT"] == "0"; addSubview(chat)
+        if !chat.isHidden { chatStart() }
         watch = model.$values.sink { [weak self] values in self?.send(values) }
     }
     required init?(coder: NSCoder) { nil }
@@ -1129,7 +1172,7 @@ private final class GearView: UIView {
     private func send(_ values: [String: String]) {
         for (env, value) in values where sent[env] != value {
             sent[env] = value
-            if !restartSettings.contains(env) { settingLive(env, value) }
+            if env == "DM_CHAT" { chat.isHidden = value == "0" } else if !restartSettings.contains(env) { settingLive(env, value) }
         }
     }
 
@@ -1146,12 +1189,14 @@ private final class GearView: UIView {
         super.layoutSubviews()
         let safe = bounds.inset(by: superview?.safeAreaInsets ?? .zero), u = min(bounds.height / 430, 1.3), r = 15 * u   // DmGamepad.m's unit and top row: right of the pencil
         gear.frame = CGRect(x: safe.midX + 138 * u - r, y: safe.minY + 22 * u - r, width: 2 * r, height: 2 * r); gear.layer.cornerRadius = r
+        chatPlace()
         let height = min(safe.height - 16, 620)
         panel?.view.frame = CGRect(x: safe.minX + 4, y: safe.minY + (safe.height - height) / 2, width: min(460, safe.width * 0.56), height: height)
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         if let view = panel?.view, view.frame.contains(point) { return super.hitTest(point, with: event) ?? view }
+        if !chat.isHidden, chat.frame.insetBy(dx: -4, dy: -4).contains(point) { return chat }
         return gear.frame.insetBy(dx: -6, dy: -6).contains(point) ? gear : nil
     }
 }
@@ -1182,6 +1227,7 @@ public func dmShowLauncher(_ viewController: UnsafeMutableRawPointer, _ done: @c
         h.dismiss(animated: false) { done() }
     }
     let h = UIHostingController(rootView: view)
+    h.safeAreaRegions = .container   // not .keyboard: the page stays where it is when a keyboard comes up
     h.modalPresentationStyle = .fullScreen
     host = h
     parent.present(h, animated: false)

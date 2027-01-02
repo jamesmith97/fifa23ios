@@ -13,11 +13,14 @@
 #include <os/proc.h>
 #endif
 #define GF_CHUNK ((size_t)1 << 30)       // a file each: the stall when the system flushes a file grows with its size
-#define GF_MIN_FREE ((double)(2ull << 30))   // the game is stopped before the disk has less than this left
+#define GF_STOP_FREE ((double)(1ull << 30))   // the game is stopped before the disk has less than this left
+#define GF_START_FREE (2.5 * (1ull << 30))    // and needs this much to start in files (Launcher.swift lowDisk says so first). The files are sparse: FIFA 23 takes 0.6-0.8 GB of its 3.2 GB pool.
+                                              // It was the whole pool and 2 GB more: an iPhone 11 with less fell back to anonymous memory and was ended by iOS while a match loaded
 static int g_gf[8], g_gf_n; static size_t g_gf_size; static uint8_t *g_gf_base; static size_t g_heap_seen;
 int dm_guest_file_active(void) { return g_gf_n != 0; }
 static int guest_file_wanted(const char *e, uint64_t pool, uint64_t room) { return e && *e ? atoi(e) > 0 : room && pool + pool / 2 > room; }
 static double guest_file_free(int fd) { struct statfs fs; return fstatfs(fd, &fs) ? -1 : (double)fs.f_bavail * fs.f_bsize; }
+static int guest_file_enough(double avail) { return avail < 0 || avail >= GF_START_FREE; }   // below 0: unknown
 static int guest_file_open(const char *path) {
     unlink(path);   // left by a dead process with the same number
 #if TARGET_OS_IPHONE
@@ -39,7 +42,7 @@ static void *guest_file_thread(void *arg) {
         task_vm_info_data_t vi; mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
         if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vi, &n) != KERN_SUCCESS) memset(&vi, 0, sizeof vi);
         LOG("[mem] guest files: %.2f GB on disk, %.1f GB free there; footprint %.2f GB, file pages in memory %.2f GB", held / G, avail / G, vi.phys_footprint / G, vi.external / G);
-        if (avail >= 0 && avail < GF_MIN_FREE / 2) { LOG("[RED] [mem] guest files: %.1f GB free on the disk, stopping the game before it is full", avail / G); _exit(87); }
+        if (avail >= 0 && avail < GF_STOP_FREE) { LOG("[RED] [mem] guest files: %.1f GB free on the disk, stopping the game before it is full", avail / G); _exit(87); }
     }
     return NULL;
 }
@@ -59,7 +62,7 @@ static void guest_file_init(uint8_t *base, size_t size, uint64_t pool) {
         if ((g_gf[k] = guest_file_open(path)) < 0) { why = "a file could not be made"; break; }
         made++;
         if (unlink(path)) why = "a file could not be unlinked";
-        else if (!k && guest_file_free(g_gf[0]) < GF_MIN_FREE + pool) why = "the disk has too little room";
+        else if (!k && !guest_file_enough(guest_file_free(g_gf[0]))) why = "the disk has too little room";
     }
     int mapped = 0;
     for (int k = 0; !why && k < n; k++) {

@@ -1,0 +1,38 @@
+# Puts the files that the owner's season mod is made from into the owner's private repository. Keeps nothing here.
+name: FIFA23 season files
+on:
+  push:
+    branches: [claude/project-thread-bspq93]
+    paths: ['.github/workflows/fifa23-season.yml', 'fifa23/season/**']
+permissions:
+  contents: read
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          git clone -q https://github.com/ohxiaoguang/touchline23 "$RUNNER_TEMP/tl"
+          git -C "$RUNNER_TEMP/tl" checkout -q 229be41
+          cc -shared -fPIC -O2 -D_GNU_SOURCE -Ififa23/thai/linux -o "$RUNNER_TEMP/nxrom.so" "$RUNNER_TEMP/tl/dm/resource/nxrom.c" -lcrypto -lpthread
+          python3 -m venv "$RUNNER_TEMP/venv"; "$RUNNER_TEMP/venv/bin/pip" install -q -r fifa23/thai/requirements.txt
+      - name: Game files
+        run: |
+          sudo mkdir -p /mnt/game && sudo chown "$USER" /mnt/game
+          gh release download game-files-fifa23 --repo jamesmith97/fifa23build --dir /mnt/game --pattern 'Fifa23v1.0_part*.bcut' --pattern 'Fifa23v1.0.3.nsp'
+          bash fifa23/join_parts.sh /mnt/game
+      - name: Season files
+        env:
+          KEYS: ${{ secrets.FIFA23_PROD_KEYS }}
+        run: |
+          gh api "repos/jamesmith97/fifa23build/contents/season/want.txt?ref=claude/project-thread-bspq93" -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/season-want.txt"   # the files that are wanted this time
+          umask 077; trap 'rm -f "$RUNNER_TEMP/prod.keys"' EXIT; printf '%s\n' "$KEYS" > "$RUNNER_TEMP/prod.keys"
+          "$RUNNER_TEMP/venv/bin/python3" fifa23/season/pull.py "$RUNNER_TEMP/tl" "$RUNNER_TEMP/nxrom.so" /mnt/game/Fifa23v1.0_partjoined.nsp /mnt/game/Fifa23v1.0.3.nsp "$RUNNER_TEMP/prod.keys" "$RUNNER_TEMP/season" "$RUNNER_TEMP/season-want.txt"
+          tar cf "$RUNNER_TEMP/season-wanted.tar" -C "$RUNNER_TEMP/season" .
+          test "$(gh api repos/jamesmith97/fifa23build --jq .private)" = true
+          gh release view season-source --repo jamesmith97/fifa23build >/dev/null 2>&1 || gh release create season-source --repo jamesmith97/fifa23build --title "Season mod source files" --notes "The game's own career files and balls, for the season mod. For the owner's own use." --prerelease
+          gh release upload season-source "$RUNNER_TEMP/season-wanted.tar" --clobber --repo jamesmith97/fifa23build

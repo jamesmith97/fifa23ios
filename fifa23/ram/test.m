@@ -12,6 +12,7 @@ static double footprint(void) { task_vm_info_data_t vi; mach_msg_type_number_t n
 static int bad; static void check(const char *what, int ok) { printf("%s %s\n", ok ? "ok  " : "FAIL", what); bad |= !ok; }
 int main(void) { @autoreleasepool {
     const size_t M = 1 << 20, size = 5ull << 30, n = 300 * M;
+    check("3 GB free on the disk is enough, 2 GB is not", guest_file_enough(3.0 * (1ull << 30)) && !guest_file_enough(2.0 * (1ull << 30)));
     check("a 3.21 GB pool goes in files with 4 GB of room, not with 6 or an unknown limit", guest_file_wanted(NULL, 3285ull << 20, 4ull << 30) && !guest_file_wanted(NULL, 3285ull << 20, 6ull << 30) && !guest_file_wanted(NULL, 3285ull << 20, 0));
     uint8_t *b = mmap(NULL, size, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0), *a = b + GF_CHUNK - n / 2;   // across two files
     guest_file_init(b, size, 256 * M); check("the files are in use", dm_guest_file_active() && g_gf_n == 5);
