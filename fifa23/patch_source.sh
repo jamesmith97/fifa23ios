@@ -109,6 +109,8 @@ python3 "$here/wet/wet.py" dm/gfx/tools/dmsh_build.py
 # The shadow under players, in the shaders that draw and use it
 python3 "$here/shadow/ground.py" dm/gfx/tools/dmsh_build.py
 python3 dm/gfx/tools/dmsh_chain.py --header
+# The right stick on the screen goes back to its place when the finger leaves it
+git apply "$here/pad/stick.patch"
 # Smooth play on a warm phone: a frame that is late by a millisecond counts too, and the picture's way to the screen is made cheaper before the game goes to 720p
 git apply "$here/heat/smooth.patch"
 # The load of a hot phone is lowered again for everybody, once: up to build 59 it gave up the picture even where the phone kept up, and was turned off for it
