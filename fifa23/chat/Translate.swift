@@ -2,7 +2,7 @@ import SwiftUI
 import Translation
 
 /// Apple's own translation sheet for one chat message: it finds the message's language, offers the phone's, and lets the player pick another.
-/// It works on the phone (a language is downloaded once), so no message goes to a translation service.
+/// The words go to Apple, unless the player has set the phone to translate offline (the sheet says so itself the first time).
 private struct Translate: View {
     let text: String, closed: () -> Void
     @State private var shown = false
