@@ -1,6 +1,6 @@
 """Takes the career mode's calendar files, the balls with their menu pictures and the league and club crest pictures out of the owner's game files, for the owner's own season mod.
 Usage: pull.py <touchline23 checkout> <nxrom library> <base> <update> <keys> <output folder>
-With a list of names as a last argument it takes those files instead (a name that ends with * stands for all that begin so), from all the big packages, and adds all.tsv: package, size and name of every file.
+With a list of names as a last argument it takes those files instead (a name that ends with * stands for all that begin so, from all the big packages; <package>.big.head gives its list, size and .bh) and adds all.tsv: package, size and name of every file.
 Prints no names: this runs in a public repository's log."""
 import struct, sys
 from pathlib import Path
@@ -38,6 +38,9 @@ with ResourceFS(library, base=base, update=update, keys=keys, title=0x01001C8016
                 if more: every.append(f'{big}\t{s}\t{name}')
                 if '..' in name or (name not in listed and not name.startswith(begin or '\0') if more else not name.startswith(want)): continue
                 t = Path(out, name); t.parent.mkdir(parents=True, exist_ok=True); t.write_bytes(read(f, o, s)); n += 1
+        if f'{big}.head' in want:
+            Path(out, big + '.head').write_bytes(head); Path(out, big + '.size').write_text(str(fs.stat(big).size)); bh = big.replace('.big', '.bh')
+            with fs.open(bh, buffering=0) as f: Path(out, bh).write_bytes(read(f, 0, fs.stat(bh).size))
         if more: continue
         bh = big.replace('.big', '.bh')
         with fs.open(bh, buffering=0) as f: Path(out, bh).write_bytes(read(f, 0, fs.stat(bh).size))
