@@ -36,6 +36,7 @@ OBS = {'4b713267a882da35b4789a5e45823ac4': [
     (0x101f2c4, 38, 'd10183ff', 'play: Kickoff'),
     (0x102369c, 39, 'd10103ff', 'menus: QuitMatch'),
     (0x1023734, 40, 'd10103ff', 'menus: EndMatch'),
+    (0x17508, 41, '52800020', 'menus: a frame without a stadium, in Flow::GameFlow::Render before RenderFE'),
     # and where the manager's names come out of a save, cut to 32 bytes (fifa23/names/names.h)
     (0x2374088, 27, 'b9012660', 'the names of a career, in DataController::FillUserInfo'),
 ]}

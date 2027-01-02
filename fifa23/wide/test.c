@@ -4,7 +4,7 @@
 #include <stdio.h>
 #define PIC_STATE
 #include "../picture/pes_picture.h"
-enum { OBS_F23_CAMERA, OBS_F23_WINDOW, OBS_F23_MENUS, OBS_F23_MENUS_SET, OBS_F23_PLAY };
+enum { OBS_F23_CAMERA, OBS_F23_WINDOW, OBS_F23_MENUS, OBS_F23_MENUS_SET, OBS_F23_PLAY, OBS_F23_FRONT = 17 };
 #define WIDE_LOG(...) (void)snprintf(NULL, 0, __VA_ARGS__)
 static void (*gate[20])(const uint64_t *); static void gate_obs_set(int i, void (*f)(const uint64_t *)) { gate[i] = f; }
 #include "wide.h"
@@ -16,7 +16,7 @@ int main(void) {
     for (int i = 0; i < 13; i++) for (int was = 0; was < 2; was++) { g_pic_play = was; gate[4 + i](NULL); assert(g_pic_play == play[i]); }
     { float frame[0x140 / 4] = {0}, *m = frame + 0x100 / 4 - 0x90 / 4; uint64_t x[32] = {0}; x[29] = (uint64_t)(uintptr_t)frame + 0x100; x[21] = x[29] - 0x100; m[0] = 2; m[5] = 3;   // a menu: left as it is, over the whole screen
       pic_screen(932, 430); pic_setting("DM_PICTURE_FIT", "wide"); g_pic_play = 0; assert(pic_over()); gate[2](x); assert(m[0] == 2 && m[5] == 3); gate[3](x); assert(m[0] == 2);
-      struct { uint64_t x[32]; float q[32][4]; } g = {0}; g.x[0] = g.x[20] = 7; g.q[9][0] = 0.8f; g.q[8][0] = 0.45f; gate[0](g.x); gate[1](g.x); assert(g.q[9][0] == 0.8f && g.q[8][0] == 0.45f); }   // nor its camera
+      gate[6](NULL); gate[17](NULL); gate[2](x); assert(!g_pic_play && m[0] == 2 && m[5] == 3); }   // "walk-out over" while the game starts, then the main menu: still the whole screen
     gate[4](NULL);
     for (unsigned i = 0; i < sizeof screens / sizeof *screens; i++) for (int f = 0; f < 2; f++) {
         double w = screens[i].w, h = screens[i].h, r[4], fit[4]; pic_screen(w, h);

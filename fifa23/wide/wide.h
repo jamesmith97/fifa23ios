@@ -1,7 +1,7 @@
 // The picture over the whole screen ("wide", the launcher's "full screen"): no bars, nothing cut off, and the match is not stretched. The game draws 1920x1080 for a 16:9 screen; with this setting the
 // picture is laid over the whole screen (pic_rect) and the game is made to draw for that: its camera sees more at the sides (iPhone) or above and below (iPad), and what it lays over a match (score,
-// names) is drawn narrower (lower) by as much. All of this holds in play alone. Menus are left as they are and so cover the screen, a little wide: the game draws them through the same camera, and with that
-// one widened (build 51) the main menu had bars at its sides, made by the game itself. FIFA 23 1.0.3 passes the numbers through four places; gates of the rewriter (OBS in patches.py) stop there.
+// names) is drawn narrower (lower) by as much. Menus are left as they are and so cover the screen with their backdrops, a little wide: drawn narrower they have bars,
+// which builds 51 to 53 gave the main menu because the game says "walk-out over" once while it starts. FIFA 23 1.0.3 passes the numbers through four places; gates of the rewriter (OBS in patches.py) stop there.
 // What the game draws in plain pixels (the radar, the marks over the players) stays stretched. Included by nvn_mtl.m after dm.h and pes_picture.h
 #pragma once
 #ifndef WIDE_LOG
@@ -12,8 +12,7 @@ static _Thread_local uint64_t g_wide_cam, g_wide_frame; static _Thread_local flo
 static void wide_cam(const uint64_t *r) { g_wide_cam = r[0]; }   // GameSceneManager::SetCamera, of the picture itself: the stadium screens' cameras do not pass here
 static void wide_window(const uint64_t *r) {   // the same function, further on, for every camera: q9 and q8 are half the width and height of what it sees at distance 1
     if (r[20] != g_wide_cam) return;
-    g_wide_cam = 0; if (!g_pic_play) return;
-    float x, y; pic_wide(&x, &y); *wide_q(r, 9) *= x; *wide_q(r, 8) *= y;
+    g_wide_cam = 0; float x, y; pic_wide(&x, &y); *wide_q(r, 9) *= x; *wide_q(r, 8) *= y;
 }
 static void wide_menus(const uint64_t *r) {    // RnaManager::SetupCameraTransform: the projection matrix at x29 - 0x90 is about to be set
     g_wide_frame = 0; if (r[21] != r[29] - 0x100) return;   // a caller's own parameters: drawn into a texture, not the screen
@@ -25,6 +24,9 @@ static void wide_menus_set(const uint64_t *r) {   // it is set. The function goe
     if (!g_wide_frame || g_wide_frame != r[29]) return;
     float *m = (float *)(uintptr_t)(r[29] - 0x90); m[0] = g_wide_m[0]; m[5] = g_wide_m[1]; g_wide_frame = 0;
 }
+// Flow::GameFlow::Render, on its way without a stadium to show (main menu, loading): whatever was said before, this is no match. Every such frame passes here before its menus are drawn
+static void wide_moment(int play, const char *name);
+static void wide_front(const uint64_t *r) { (void)r; wide_moment(0, "no stadium"); }
 // What is laid over a match is told from menus by the moments of which the game tells its match presentation; the gates stand at the start of the functions that take the messages. A touch of the ball puts
 // right whatever was missed, and happens in play alone
 #define WIDE_MOMENTS(M) M(0, 1, "ball touched") M(1, 1, "pause menu closed") M(2, 1, "walk-out over") M(3, 0, "pause menu opened") M(4, 0, "match over") M(5, 0, "kit select") \
@@ -36,5 +38,5 @@ static void wide_moment(int play, const char *name) { if (g_pic_play != play) { 
 WIDE_MOMENTS(WIDE_MOMENT)
 __attribute__((constructor)) static void wide_gates(void) {
     WIDE_MOMENTS(WIDE_MOMENT_SET)
-    gate_obs_set(OBS_F23_CAMERA, wide_cam); gate_obs_set(OBS_F23_WINDOW, wide_window); gate_obs_set(OBS_F23_MENUS, wide_menus); gate_obs_set(OBS_F23_MENUS_SET, wide_menus_set);
+    gate_obs_set(OBS_F23_FRONT, wide_front); gate_obs_set(OBS_F23_CAMERA, wide_cam); gate_obs_set(OBS_F23_WINDOW, wide_window); gate_obs_set(OBS_F23_MENUS, wide_menus); gate_obs_set(OBS_F23_MENUS_SET, wide_menus_set);
 }
