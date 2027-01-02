@@ -8,13 +8,14 @@ static uint64_t clock_ns = 1000000000; static uint64_t now_ns(void) { return clo
 #define MLOG(...) (printf(__VA_ARGS__), puts(""))
 static void (*gate)(const uint64_t *); static void gate_obs_set(int i, void (*f)(const uint64_t *)) { (void)i; gate = f; }
 #include "slide.h"
-static char wear[0x92e0]; static slide_print list[SLIDE_ROOM];
+static _Alignas(16) char wear[0x92e0], pose[0x430 + 64 * 64], *bones = pose + 0x430; static slide_print list[SLIDE_ROOM];
 static uint32_t *count(void) { return (uint32_t *)(wear + 0x9284); }
 static uint32_t run(float speed, float hips, float height, int frames, int player) {   // cm a second along z, 60 frames a second
     uint32_t n0 = *count();
     for (int f = 0; f < frames; f++) {
-        _Alignas(16) uint64_t r[32 + 64] = {0}; float *q = (float *)(r + 32); r[19] = (uint64_t)(uintptr_t)(wear + 0x20); r[2] = (uint64_t)player; r[3] = 0xabcd00000000ull | 30;
-        q[0] = 500; q[1] = height; q[2] = speed * f / 60; q[4] = hips; gate(r); clock_ns += 16666667;
+        uint64_t r[32] = {0}; r[0] = (uint64_t)(uintptr_t)(wear + 0x20); r[1] = (uint64_t)(uintptr_t)pose; r[2] = (uint64_t)player; r[3] = 0xabcd00000000ull | 30;
+        float q[3] = {500, height, speed * f / 60}; memcpy(bones + 30 * 64 + 0x30, q, sizeof q); if (player < SLIDE_PLAYERS) memcpy(wear + 0x8c44 + player * 0x30, &hips, sizeof hips);
+        gate(r); clock_ns += 16666667;
     }
     clock_ns += 1000000000; return *count() - n0;
 }
@@ -26,6 +27,7 @@ int main(void) {
     assert(!run(20000, 20, 5, 10, 4)); // the picture jumps
     assert(!run(600, 20, 5, 30, 40));  // nobody
     assert(!*count());
+    static _Alignas(16) char far_bones[64 * 64]; bones = far_bones; pose[0x424] = 1; *(char **)(pose + 8) = far_bones;   // the other place where a pose can have its bones
     uint32_t n = run(600, 25, 5, 30, 5); printf("%u prints for 2.9 m\n", n); assert(n > 100 && n < 400);
     float lo = 1e9, hi = -1e9, far = 0; int loose = 0;
     for (uint32_t i = 0; i < n; i++) {

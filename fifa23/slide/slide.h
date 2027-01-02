@@ -43,8 +43,13 @@ static int slide_part_moved(char *wear, unsigned player, unsigned bone, const fl
     if (!fresh || d > 80) return 0;   // just came down, or the picture jumped
     slide_streak(wear, was.x, was.z, end[0], end[2], d); return 1;   // at least 8 cm in a tenth of a second
 }
-static void slide_gate(const uint64_t *r) {   // PitchWearImpl, one part of one player: x19 the traces (PitchWearImpl + 0x20), w2 the player, w3 the bone, q0 its near end, s1 the height of the hips; x8 as the gate finds it
-    float *q = (float *)((char *)(uintptr_t)r + 256); static _Atomic int told;
-    if (slide_part_moved((char *)(uintptr_t)r[19] - 0x20, (uint32_t)r[2], (uint16_t)r[3], q, q[4], now_ns()) && !told) { told = 1; MLOG("slide: first streak on the pitch at %.0f %.0f cm, %u prints", q[0], q[2], *(uint32_t *)((char *)(uintptr_t)r[19] - 0x20 + 0x9284)); }
+// The start of PitchWearImpl's function for one part of one player: x0 the traces (PitchWearImpl + 0x20), x1 the player's pose, w2 the player, w3 the bone at the part's near end. What the function itself
+// reads first is read here in the same way: the bones are 64 bytes each with the place at 0x30, and a player's record of 48 bytes holds how high the middle is
+static void slide_gate(const uint64_t *r) {
+    char *wear = (char *)(uintptr_t)r[0] - 0x20; const char *pose = (const char *)(uintptr_t)r[1]; unsigned player = (uint32_t)r[2], bone = (uint16_t)r[3]; static _Atomic int told;
+    if (player >= SLIDE_PLAYERS) return;
+    const char *bones = pose[0x424] || *(const uint64_t *)(pose + 0x20) ? *(const char *const *)(pose + 8) : pose + 0x430; if (!bones) return;
+    float end[3], hips; memcpy(end, bones + bone * 64 + 0x30, sizeof end); memcpy(&hips, wear + 0x8c44 + player * 0x30, sizeof hips);
+    if (slide_part_moved(wear, player, bone, end, hips, now_ns()) && !told) { told = 1; MLOG("slide: first streak on the pitch at %.0f %.0f cm, %u prints", end[0], end[2], *(uint32_t *)(wear + 0x9284)); }
 }
 __attribute__((constructor)) static void slide_gates(void) { gate_obs_set(OBS_F23_SLIDE, slide_gate); }
